@@ -1,0 +1,182 @@
+from itertools import count
+import hydra
+import gymnasium
+import torch
+import json
+import datetime
+import time
+from loguru import logger
+from omegaconf import DictConfig
+from PIL import Image
+from pathlib import Path
+
+from ddiffpg.algo import alg_name_to_path
+from ddiffpg.utils.common import load_class_from_path
+from ddiffpg.utils.common import set_random_seed
+from ddiffpg.utils.common import capture_keyboard_interrupt
+from ddiffpg.utils.model_util import load_model
+from ddiffpg.utils.model_util import save_model
+from ddiffpg.utils.common import Tracker, preprocess_cfg
+from ddiffpg.utils.plot_util import plot_hierarchy
+from ddiffpg.utils.torch_util import add_embedding
+
+import diffusion_controller
+from diffusion_controller.wrappers.env_wrapper import EnvWrapper
+
+
+@hydra.main(
+    config_path=diffusion_controller.LIB_PATH.joinpath("cfg").as_posix(),
+    config_name="default",
+)
+def main(cfg: DictConfig):
+    cfg = preprocess_cfg(cfg)
+    set_random_seed(cfg.seed)
+    # capture_keyboard_interrupt()
+    Path("models").mkdir(parents=True, exist_ok=True)
+    Path("images").mkdir(parents=True, exist_ok=True)
+    Path("stats").mkdir(parents=True, exist_ok=True)
+    stats_file: str = "stats/stats.jsonl"
+    time_file: str = "stats/time.txt"
+    start_time = time.time()
+    with open(time_file, "w") as f:
+        f.write(f"train start: {datetime.datetime.now():%Y-%m-%d %H:%M:%S}\n")
+
+    env = EnvWrapper(
+        gymnasium.make_vec(cfg.env.name, num_envs=cfg.num_envs, render_mode="human")
+    )
+    eval_env = EnvWrapper(gymnasium.make_vec(cfg.env.name, num_envs=cfg.eval_num_envs))
+
+    algo_name = cfg.algo.name
+    if "Agent" not in algo_name:
+        algo_name = "Agent" + algo_name
+    agent_class = load_class_from_path(algo_name, alg_name_to_path[algo_name])
+    agent = agent_class(env=env, cfg=cfg)
+
+    if cfg.artifact is not None:
+        load_model(agent.actor, "actor", cfg)
+        load_model(agent.critic, "critic", cfg)
+        if cfg.algo.obs_norm:
+            load_model(agent.obs_rms, "obs_rms", cfg)
+
+    global_steps = 0
+    agent.reset_agent()
+    ret_max = float("-inf")
+
+    steps = agent.explore_env(env, cfg.algo.warm_up, random=True)
+    agent.diffusion_buffer.update_cluster()
+    agent.explore_embedding = agent.diffusion_buffer.embeddings[0]
+
+    for iter_t in count():
+        # evaluation
+        if iter_t % cfg.eval_freq == 0:
+            # update cluster
+            agent.diffusion_buffer.update_cluster()
+
+            num_envs = cfg.eval_num_envs
+            max_step = eval_env.max_episode_length
+            actor = agent.actor
+            normalizer = agent.obs_rms
+            return_tracker = Tracker(num_envs)
+            step_tracker = Tracker(num_envs)
+            current_returns = torch.zeros(
+                num_envs, dtype=torch.float32, device=cfg.device
+            )
+            current_lengths = torch.zeros(
+                num_envs, dtype=torch.float32, device=cfg.device
+            )
+            traj_states = []
+            obs = eval_env.reset()
+            for _ in range(max_step):  # run an episode
+                if cfg.algo.obs_norm:
+                    action = actor(normalizer.normalize(obs))
+                else:
+                    # add random embedding [zeros]
+                    obs = add_embedding(
+                        obs, torch.zeros(cfg.algo.embedding_dim, device=obs.device)
+                    )
+                    # print(f"action: {obs=}")
+                    action = actor(obs).detach()
+                next_obs, reward, done, info = eval_env.step(action)
+                current_returns += reward
+                current_lengths += 1
+                traj_states.append(obs[:, :2].cpu().numpy())
+                env_done_indices = torch.where(done)[0]
+                return_tracker.update(current_returns[env_done_indices])
+                step_tracker.update(current_lengths[env_done_indices])
+                current_returns[env_done_indices] = 0
+                current_lengths[env_done_indices] = 0
+                obs = next_obs
+
+            ret_mean = return_tracker.mean()
+            step_mean = step_tracker.mean()
+            if ret_mean >= ret_max:
+                ret_max = ret_mean
+
+            if iter_t % (cfg.eval_freq * 5) == 0:
+                if agent.diffusion_buffer.plot is not None:
+                    traj_list, clusters, Z = agent.diffusion_buffer.plot
+                    if Z is not None:
+                        print("Hierarchy threshold:", 0.7 * max(Z[:, 2]))
+                        hierarchy_img = plot_hierarchy(Z)
+                        # hierarchy_img = wandb.Image(hierarchy_img)
+                        # wandb.log({'hierarchy': hierarchy_img})
+                        Image.fromarray(hierarchy_img).save("images/hierarchy.png")
+
+                Q_dicts = []
+                for Q in agent.diffusion_buffer.Qs:
+                    Q_dicts.append(Q["Q"].state_dict())
+                save_model(
+                    path="models/model.pth",
+                    actor=actor.state_dict(),
+                    critic=Q_dicts,
+                    rms=normalizer.get_states() if cfg.algo.obs_norm else None,
+                    ret_max=f"{ret_mean}",
+                    embedding=agent.diffusion_buffer.embeddings,
+                    coverage=None,
+                )
+
+            eval_info = {
+                "eval/return": ret_mean.item(),
+                "eval/episode_length": step_mean.item(),
+                "global_steps": global_steps,
+            }
+            with open(stats_file, "a") as f:
+                json.dump(eval_info, f)
+                f.write("\n")
+            eval_info = {
+                k: f"{v:.4f}" if isinstance(v, float) else v
+                for k, v in eval_info.items()
+            }
+            logger.info(f"{eval_info}")
+
+        steps = agent.explore_env(
+            env, cfg.algo.horizon_len, random=False, total_steps=global_steps
+        )
+        global_steps += steps
+        log_info = agent.update_net()
+
+        if iter_t % cfg.log_freq == 0:
+            log_info["global_steps"] = global_steps
+            log_info = {
+                k: v.item() if hasattr(v, "item") else v for k, v in log_info.items()
+            }
+            with open(stats_file, "a") as f:
+                json.dump(log_info, f)
+                f.write("\n")
+            log_info = {
+                k: f"{v:.4f}" if isinstance(v, float) else v
+                for k, v in log_info.items()
+            }
+            logger.info(f"{log_info}")
+
+        if global_steps > cfg.max_step:
+            break
+
+    total_time = time.time() - start_time
+    with open(time_file, "a") as f:
+        f.write(f"train end: {datetime.datetime.now():%Y-%m-%d %H:%M:%S}\n")
+        f.write(f"total train time: {total_time / (60 * 60)} h ({total_time} s)\n")
+
+
+if __name__ == "__main__":
+    main()

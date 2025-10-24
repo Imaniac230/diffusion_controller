@@ -1,0 +1,10 @@
+name: diffusion_controller
+channels:
+  - conda-forge
+  - pytorch
+  - anaconda
+dependencies:
+  - python=3.8
+  - pytorch
+  - cudatoolkit
+  - torchvision
