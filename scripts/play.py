@@ -1,0 +1,103 @@
+import torch
+import hydra
+import gymnasium as gym
+import time
+from omegaconf import DictConfig
+from loguru import logger
+
+from ddiffpg.algo import alg_name_to_path
+from ddiffpg.utils.model_util import load_model
+from ddiffpg.utils.common import set_random_seed, preprocess_cfg, load_class_from_path
+from ddiffpg.utils.torch_util import add_embedding
+
+import diffusion_controller
+from diffusion_controller.wrappers.env_wrapper import EnvWrapper
+
+
+@hydra.main(
+    config_path=diffusion_controller.LIB_PATH.joinpath("cfg").as_posix(),
+    config_name="default",
+)
+def play(cfg: DictConfig):
+    rendering_limit = 4
+
+    # rng = np.random.default_rng()
+
+    cfg = preprocess_cfg(cfg)
+    set_random_seed(cfg.seed)
+
+    logger.info(f"Creating {cfg.num_envs} '{cfg.env.name}' environments.")
+    dt = gym.make(cfg.env.name).unwrapped.dt
+    env = EnvWrapper(
+        gym.make_vec(
+            cfg.env.name,
+            num_envs=cfg.num_envs,
+            render_mode="rgb_array" if cfg.num_envs > rendering_limit else "human",
+        ),
+        dt=dt,
+    )
+    display_env = EnvWrapper(
+        gym.make_vec(
+            cfg.env.name,
+            num_envs=cfg.eval_num_envs,
+            # render_mode="rgb_array" if cfg.num_envs > rendering_limit else "human",
+        ),
+        dt=dt,
+    )
+
+    algo_name = cfg.algo.name
+    if "Agent" not in algo_name:
+        algo_name = "Agent" + algo_name
+    logger.info(f"Creating '{algo_name}' agent.")
+    agent_class = load_class_from_path(algo_name, alg_name_to_path[algo_name])
+    agent = agent_class(env=env, cfg=cfg)
+    load_model(agent.actor, "actor", cfg, path=diffusion_controller.LIB_PATH)
+    # load_model(agent.critic, "critic", cfg, path=diffusion_controller.LIB_PATH)
+    if cfg.algo.obs_norm:
+        load_model(agent.obs_rms, "obs_rms", cfg, path=diffusion_controller.LIB_PATH)
+
+    # agent.eval()
+    # logger.info(sum([p.numel() for p in agent.parameters()]) / 1e3, 'K parameters')
+
+    while True:
+        actor = agent.actor
+        normalizer = agent.obs_rms
+        obs = env.reset()
+        display_env.reset()
+        all_done = torch.zeros(cfg.num_envs, device=obs.device)
+
+        i = 0
+        while not torch.all(all_done) and (i < env.max_episode_length):
+            if cfg.algo.obs_norm:
+                obs = normalizer.normalize(obs)
+                action = actor(obs)
+            else:
+                obs = add_embedding(
+                    obs, torch.zeros(cfg.algo.embedding_dim, device=obs.device)
+                )
+                action = actor(obs).detach()
+            obs, _, dones, _ = env.step(action)
+            # display_env.step(
+            #     action[
+            #         rng.integers(
+            #             low=0, high=cfg.num_envs - 1, size=display_envs, dtype=np.uint8
+            #         ).tolist(),
+            #         :,
+            #     ]
+            # )
+            all_done = torch.logical_or(dones, all_done)
+            # print(f"{obs.shape=}")
+            # print(f"{action.shape=}")
+            i += 1
+            if i >= env.max_episode_length:
+                logger.error(
+                    "max episode length reached before all environments finished"
+                )
+            if env.dt is not None:
+                time.sleep(env.dt)
+
+        input("Continue ...")
+
+
+if __name__ == "__main__":
+    play()

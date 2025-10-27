@@ -1,5 +1,9 @@
-import numpy as np
 import os
+import math
+import numpy as np
+import xml.etree.ElementTree as ET
+from scipy.spatial.transform import Rotation as R
+from typing import Union, Tuple
 
 from gymnasium import utils, spaces
 from gymnasium.envs.mujoco import mujoco_env
@@ -9,135 +13,419 @@ import diffusion_controller
 GYM_ASSETS_DIR = os.path.join(diffusion_controller.LIB_PATH, "env/locomotion/assets")
 
 
-class OrpheusEnv(mujoco_env.MujocoEnv, utils.EzPickle):
-    """Basic orpheus locomotion environment."""
+def xml_timestep(file_path) -> Union[float, None]:
+    option_key = ET.parse(file_path).getroot().find("option")
+    if option_key is not None and "timestep" in option_key.attrib:
+        return float(option_key.attrib["timestep"])
+    return None
 
-    FILE = os.path.join(GYM_ASSETS_DIR, "orpheusxr", "orpheusxr.xml")
+
+class OrpheusEnv(mujoco_env.MujocoEnv, utils.EzPickle):
+    """
+    ## Description
+
+    Basic orpheus locomotion environment.
+
+    ## Action Space
+    The action space is a `Box(-1, 1, (4,), float32)`. An action represents the velocities required at the wheel hinge joints.
+
+    | Num | Action                                          | Control Min | Control Max | Name (in corresponding XML file)            | Joint | Unit                     |
+    | --- | ----------------------------------------------- | ----------- | ----------- | ------------------------------------------- | ----- | ------------------------ |
+    | 0   | Angular velocity of the front left wheel rotor  | -Inf        | Inf         | front_left_wheel_joint (front_left_wheel)   | hinge | angular velocity (rad/s) |
+    | 1   | Angular velocity of the front right wheel rotor | -Inf        | Inf         | front_right_wheel_joint (front_right_wheel) | hinge | angular velocity (rad/s) |
+    | 2   | Angular velocity of the rear left wheel rotor   | -Inf        | Inf         | rear_left_wheel_joint (rear_left_wheel)     | hinge | angular velocity (rad/s) |
+    | 3   | Angular velocity of the rear right wheel rotor  | -Inf        | Inf         | rear_right_wheel_joint (rear_right_wheel)   | hinge | angular velocity (rad/s) |
+
+    ## Observation Space
+    If `exclude_current_position_from_observation=False` is used, then the observation Space is a `Box(-Inf, Inf, (18+2,), float64)`,
+    where the first two elements correspond to `x_position` and `y_position`, respectively and the remaining elements correspond to the description below.
+    If `exclude_current_velocity_from_observation=False` is used, then the observation Space is a `Box(-Inf, Inf, (18+3,), float64)`,
+    where the fifth, sixth, and seventh elements correspond to `x_velocity`, `y_velocity` and `z_velocity`, respectively and the remaining elements correspond to the description below.
+    If both options are used, then the observation Space is a `Box(-Inf, Inf, (18+2+3,), float64)`,
+    where the first two elements correspond to `x_position` and `y_position`, respectively,
+    the seventh, eighth, and ninth elements correspond to `x_velocity`, `y_velocity` and `z_velocity`, respectively and the remaining elements correspond to the description below.
+    By default, the `x_position`, `y_position`, `x_velocity`, `y_velocity` and `z_velocity` are omitted and the observation Space is a `Box(-Inf, Inf, (18,), float64)`.
+    The `z_position` and angular positions of wheels are always omitted.
+
+    TODO: extract the roll,pitch components explicitly or let the model learn to ignore invalid yaw through rewards?
+
+    | Num        | Observation                               | Min  | Max | Name (in corresponding XML file)            | Joint | Unit                     |
+    | ---------- | ----------------------------------------- | ---- | --- | ------------------------------------------- | ----- | ------------------------ |
+    | 0 excluded | x-coordinate of the base (centre)         | -Inf | Inf | base_link                                   | free  | position (m)             |
+    | 1 excluded | y-coordinate of the base (centre)         | -Inf | Inf | base_link                                   | free  | position (m)             |
+    | 0          | w-orientation of the base (centre)        | -Inf | Inf | base_link                                   | free  | angle (rad)              |
+    | 1          | x-orientation of the base (centre)        | -Inf | Inf | base_link                                   | free  | angle (rad)              |
+    | 2          | y-orientation of the base (centre)        | -Inf | Inf | base_link                                   | free  | angle (rad)              |
+    | 3          | z-orientation of the base (centre)        | -Inf | Inf | base_link                                   | free  | angle (rad)              |
+    | 4 excluded | x-coordinate velocity of the base         | -Inf | Inf | base_link                                   | free  | velocity (m/s)           |
+    | 5 excluded | y-coordinate velocity of the base         | -Inf | Inf | base_link                                   | free  | velocity (m/s)           |
+    | 6 excluded | z-coordinate velocity of the base         | -Inf | Inf | base_link                                   | free  | velocity (m/s)           |
+    | 4          | x-coordinate angular velocity of the base | -Inf | Inf | base_link                                   | free  | angular velocity (rad/s) |
+    | 5          | y-coordinate angular velocity of the base | -Inf | Inf | base_link                                   | free  | angular velocity (rad/s) |
+    | 6          | z-coordinate angular velocity of the base | -Inf | Inf | base_link                                   | free  | angular velocity (rad/s) |
+    | 7          | angular velocity of the front left wheel  | -Inf | Inf | front_left_wheel_joint (front_left_wheel)   | hinge | angular velocity (rad/s) |
+    | 8          | angular velocity of the front right wheel | -Inf | Inf | front_right_wheel_joint (front_right_wheel) | hinge | angular velocity (rad/s) |
+    | 9          | angular velocity of the rear left wheel   | -Inf | Inf | rear_left_wheel_joint (rear_left_wheel)     | hinge | angular velocity (rad/s) |
+    | 10         | angular velocity of the rear right wheel  | -Inf | Inf | rear_right_wheel_joint (rear_right_wheel)   | hinge | angular velocity (rad/s) |
+    | 11         | torque applied by the front left wheel    | -Inf | Inf | front_left_wheel_joint (front_left_wheel)   | hinge | torque (N m)             |
+    | 12         | torque applied by the front right wheel   | -Inf | Inf | front_right_wheel_joint (front_right_wheel) | hinge | torque (N m)             |
+    | 13         | torque applied by the rear left wheel     | -Inf | Inf | rear_left_wheel_joint (rear_left_wheel)     | hinge | torque (N m)             |
+    | 14         | torque applied by the rear right wheel    | -Inf | Inf | rear_right_wheel_joint (rear_right_wheel)   | hinge | torque (N m)             |
+    | 15         | x-coordinate acceleration of the base     | -Inf | Inf | base_link                                   | free  | acceleration (m/^2)             |
+    | 16         | y-coordinate acceleration of the base     | -Inf | Inf | base_link                                   | free  | acceleration (m/^2)             |
+    | 17         | z-coordinate acceleration of the base     | -Inf | Inf | base_link                                   | free  | acceleration (m/^2)             |
+    """
+
+    DEFAULT_XML_PATH = os.path.join(GYM_ASSETS_DIR, "orpheusxr", "orpheusxr.xml")
 
     metadata = {
         "render_modes": [
             "human",
             "rgb_array",
             "depth_array",
-        ],
-        "render_fps": 20,
+        ]
     }
 
     def __init__(
         self,
-        file_path=None,
-        expose_all_qpos=False,
-        expose_body_coms=None,
-        expose_body_comvels=None,
-        non_zero_reset=False,
-        random_init=False,
+        xml_path: str = DEFAULT_XML_PATH,
+        frame_skip: int = 5,
+        velocity_controller_kp: float = 0.5,
+        velocity_controller_ki: float = 0.1,
+        healthy_reward_weight: float = 1.0,
+        forward_reward_weight: float = 1.0,
+        ctrl_cost_weight: float = 0.5,
+        contact_cost_weight: float = 5e-4,
+        interaction_cost_weight: float = 5e-4,
+        healthy_angle_range: Tuple[float, float] = (-0.785, 0.785),
+        ctrl_torque_range: Tuple[float, float] = (-1.0, 1.0),
+        contact_force_range: Tuple[float, float] = (-1.0, 1.0),
+        interaction_force_range: Tuple[float, float] = (-1.0, 1.0),
+        reset_noise_scale: float = 0.1,
+        non_zero_reset: bool = False,
+        random_init: bool = False,
+        exclude_current_position_from_observation: bool = True,
+        exclude_current_velocity_from_observation: bool = True,
+        include_cfrc_ext_in_const: bool = True,
+        include_cfrc_int_in_cost: bool = True,
         **kwargs,
     ):
-        if file_path is None:
-            file_path = self.FILE
+        utils.EzPickle.__init__(
+            self,
+            xml_path,
+            frame_skip,
+            velocity_controller_kp,
+            velocity_controller_ki,
+            healthy_reward_weight,
+            forward_reward_weight,
+            ctrl_cost_weight,
+            contact_cost_weight,
+            interaction_cost_weight,
+            healthy_angle_range,
+            ctrl_torque_range,
+            contact_force_range,
+            interaction_force_range,
+            reset_noise_scale,
+            non_zero_reset,
+            random_init,
+            exclude_current_position_from_observation,
+            exclude_current_velocity_from_observation,
+            include_cfrc_ext_in_const,
+            include_cfrc_int_in_cost,
+            **kwargs,
+        )
 
-        self._expose_all_qpos = expose_all_qpos
-        self._expose_body_coms = expose_body_coms
-        self._expose_body_comvels = expose_body_comvels
-        self._body_com_indices = {}
-        self._body_comvel_indices = {}
+        timestep = xml_timestep(xml_path)
+        if timestep is not None:
+            self.metadata["render_fps"] = 1 / (timestep * frame_skip)
+
+        self._velocity_controller_kp = velocity_controller_kp
+        self._velocity_controller_ki = velocity_controller_ki
+        self._velocity_controller_esum = 0
+
+        self._healthy_reward_weight = healthy_reward_weight
+        self._forward_reward_weight = forward_reward_weight
+        self._ctrl_cost_weight = ctrl_cost_weight
+        self._contact_cost_weight = contact_cost_weight
+        self._interaction_cost_weight = interaction_cost_weight
+
+        self._healthy_angle_range = healthy_angle_range
+        self._ctrl_torque_range = ctrl_torque_range
+        self._contact_force_range = contact_force_range
+        self._interaction_force_range = interaction_force_range
+        self._reset_noise_scale = reset_noise_scale
 
         self._non_zero_reset = non_zero_reset
-        self.random_init = random_init
+        self._random_init = random_init
+        self._exclude_current_position_from_observation = (
+            exclude_current_position_from_observation
+        )
+        self._exclude_current_velocity_from_observation = (
+            exclude_current_velocity_from_observation
+        )
+        self._include_cfrc_ext_in_const = include_cfrc_ext_in_const
+        self._include_cfrc_int_in_cost = include_cfrc_int_in_cost
 
+        num_obs = 18
+        if not exclude_current_position_from_observation:
+            num_obs += 2
+        if not exclude_current_velocity_from_observation:
+            num_obs += 3
         observation_space = spaces.Box(
-            low=-np.inf, high=np.inf, shape=(16,), dtype=np.float64
+            low=-np.inf, high=np.inf, shape=(num_obs,), dtype=np.float64
         )
 
         mujoco_env.MujocoEnv.__init__(
-            self, file_path, 5, observation_space=observation_space, **kwargs
+            self,
+            xml_path,
+            frame_skip,
+            observation_space=observation_space,
+            **kwargs,
         )
-        utils.EzPickle.__init__(self, **kwargs)
 
-    def _step(self, a):
-        return self.step(a)
+        # TODO(env-random-init): implement random initialization and decide which parameters should be randomized
+        # friction, solimpedance, ...
+        field = np.zeros((int(self.model.hfield_nrow), int(self.model.hfield_ncol)))
+        field[200][210] = 0.1
+        self.model.hfield_data = field.flat[:]
 
-    def step(self, a):
-        xposbefore = self.get_body_com("base_link")[0]
-        self.do_simulation(a, self.frame_skip)
-        xposafter = self.get_body_com("base_link")[0]
-        forward_reward = (xposafter - xposbefore) / self.dt
-        ctrl_cost = 0.5 * np.square(a).sum()
-        contact_cost = (
-            0.5 * 1e-3 * np.sum(np.square(np.clip(self.data.cfrc_ext, -1, 1)))
+        # NOTE: Always exclude Z-coordinate of base.
+        self._qpos_exclude_idx = 2
+        self._qpos_start_idx = 0 + (2 * int(exclude_current_position_from_observation))
+        # NOTE: Always exclude angular orientations of wheels.
+        self._qpos_end_idx = -4
+        self._qvel_start_idx = 0 + (3 * int(exclude_current_velocity_from_observation))
+        # NOTE: Always exclude angular accelerations of base and accelerations of wheels.
+        self._qacc_end_idx = 3
+        self.observation_structure = {
+            "qpos": self.data.qpos.flat[self._qpos_start_idx : self._qpos_end_idx].size
+            - 1,
+            "qvel": self.data.qvel.flat[self._qvel_start_idx :].size,
+            "actuator_force": self.data.actuator_force.size,
+            # "qacc": self.data.qacc.flat[: self._qacc_end_idx].size,
+            "qacc": self.data.cacc[1][-self._qacc_end_idx :].size,
+        }
+
+    @property
+    def healthy_reward(self) -> float:
+        return float(self.is_healthy) * self._healthy_reward_weight
+
+    @property
+    def control_cost(self) -> float:
+        min_torque, max_torque = self._ctrl_torque_range
+        # TODO: use use unlimited torques (after gearing) and clip them instead of the action space values (before gearing)?
+        return (
+            np.square(
+                np.clip(self.data.qfrc_actuator.flat.copy()[7:], min_torque, max_torque)
+            ).sum()
+            * self._ctrl_cost_weight
         )
-        survive_reward = 1.0
-        reward = forward_reward - ctrl_cost - contact_cost + survive_reward
-        state = self.state_vector()
-        notdone = np.isfinite(state).all() and state[2] >= 0.2 and state[2] <= 1.0
-        done = not notdone
-        ob = self._get_obs()
+
+    @property
+    def contact_cost(self) -> float:
+        min_force, max_force = self._contact_force_range
+        return (
+            np.square(np.clip(self.data.cfrc_ext.copy(), min_force, max_force)).sum()
+            * self._contact_cost_weight
+        )
+
+    @property
+    def interaction_cost(self) -> float:
+        min_force, max_force = self._interaction_force_range
+        # NOTE: Only joint interactions with base.
+        return (
+            np.square(
+                np.clip(self.data.cfrc_int.copy()[3:], min_force, max_force)
+            ).sum()
+            * self._interaction_cost_weight
+        )
+
+    @property
+    def is_alive(self) -> bool:
+        min_angle, max_angle = self._healthy_angle_range
+        roll, pitch = self.roll_pitch
+        return (min_angle <= roll <= max_angle) and (min_angle <= pitch <= max_angle)
+
+    # TODO: can we safely assume torque and acceleration divergence will also depend on position?
+    @property
+    def is_healthy(self) -> bool:
+        return bool(np.isfinite(self.state_vector()).all()) and self.is_alive
+
+    @property
+    def terminated(self) -> bool:
+        return not self.is_healthy
+
+    @property
+    def truncated(self) -> bool:
+        # NOTE: time limit is handled by the `TimeLimit` wrapper added during `make`
+        return False
+
+    @property
+    def roll_pitch(self) -> Tuple[float, float]:
+        roll, pitch, _ = (
+            R.from_quat(self.data.qpos.flat.copy()[3:7], scalar_first=True)
+            .as_euler("xyz", degrees=False)
+            .tolist()
+        )
+        return (roll, pitch)
+
+    @property
+    def base_transform(self):
+        T = np.eye(4)
+        T[0:3, 0:3] = R.from_quat(
+            self.data.qpos.flat.copy()[3:7], scalar_first=True
+        ).as_matrix()
+        T[0:3, 3] = self.data.qpos.flat.copy()[0:3]
+        return T
+
+    def velocity_controller(self, action):
+        e = self.data.qvel.flat.copy()[-4:] - action
+        self._velocity_controller_esum += e
+        return (
+            -self._velocity_controller_kp * e
+            - self._velocity_controller_ki * self._velocity_controller_esum
+        )
+
+    def step(self, action):  # type: ignore
+        self.do_simulation(self.velocity_controller(action), self.frame_skip)
+
+        reward, info = self._get_rew(self.data.qvel.flat.copy()[0])
+
         if self.render_mode == "human":
             self.render()
+
         return (
-            ob,
+            self._get_obs(),
             reward,
-            done,
-            False,
-            dict(
-                reward_forward=forward_reward,
-                reward_ctrl=-ctrl_cost,
-                reward_contact=-contact_cost,
-                reward_survive=survive_reward,
-            ),
+            self.terminated,
+            self.truncated,
+            info,
         )
 
     def _get_obs(self):
-        # No cfrc observation.
-        if self._expose_all_qpos:
-            obs = np.concatenate(
-                [
-                    self.data.qpos.flat[:15],  # Ensures only ant obs.
-                    self.data.qvel.flat[:14],
-                ]
-            )
-        else:
-            obs = np.concatenate(
-                [
-                    self.data.qpos.flat[2:15],
-                    self.data.qvel.flat[:14],
-                ]
-            )
+        position = self.data.qpos.flat.copy()
+        position = np.delete(position, self._qpos_exclude_idx)
+        position = position[self._qpos_start_idx : self._qpos_end_idx]
 
-        if self._expose_body_coms is not None:
-            for name in self._expose_body_coms:
-                com = self.get_body_com(name)
-                if name not in self._body_com_indices:
-                    indices = range(len(obs), len(obs) + len(com))
-                    self._body_com_indices[name] = indices
-                obs = np.concatenate([obs, com])
+        velocity = self.data.qvel.flat.copy()[self._qvel_start_idx :]
+        if self._qvel_start_idx == 0:
+            velocity[0:3] = self.base_transform[0:3, 0:3].T @ velocity[0:3]
 
-        if self._expose_body_comvels is not None:
-            for name in self._expose_body_comvels:
-                comvel = self.get_body_comvel(name)
-                if name not in self._body_comvel_indices:
-                    indices = range(len(obs), len(obs) + len(comvel))
-                    self._body_comvel_indices[name] = indices
-                obs = np.concatenate([obs, comvel])
-        return obs[:16]
+        # clamped ctrlrange before gearing
+        torque = self.data.actuator_force.flat.copy()
+        # full after gearing
+        # exclude torques of base
+        # torque = self.data.qfrc_actuator.flat.copy()[6:]
+
+        # without external forces (gravity, ...) (Coriolis?, centripetal?)
+        # acceleration = self.data.qacc.flat.copy()[: self._qacc_end_idx]
+        # transform into body local frame
+        # including external forces (gravity, ...) (Coriolis?, centripetal?)
+        # base only and exclude angular accelerations
+        acceleration = self.data.cacc.copy()[1][-self._qacc_end_idx :]
+        acceleration = self.base_transform[0:3, 0:3].T @ acceleration
+
+        # self.print_mujoco_data()
+
+        if int(os.getenv("DEBUG", "0")) >= 1:
+            print(f"positions:     {[f'{p:.9f}' for p in position]}")
+            print(f"velocities:    {[f'{v:.9f}' for v in velocity]}")
+            print(f"torques:       {[f'{t:.9f}' for t in torque]}")
+            print(f"accelerations: {[f'{a:.9f}' for a in acceleration]}")
+            print()
+
+        return np.concatenate([position, velocity, torque, acceleration])
+
+    def _get_rew(self, x_velocity: float):
+        forward_reward = x_velocity * self._forward_reward_weight
+        healthy_reward = self.healthy_reward
+        rewards = forward_reward + healthy_reward
+
+        ctrl_cost = self.control_cost
+        contact_cost = self.contact_cost
+        interaction_cost = self.interaction_cost
+        costs = ctrl_cost
+        if self._include_cfrc_ext_in_const:
+            costs += contact_cost
+        if self._include_cfrc_int_in_cost:
+            costs += interaction_cost
+
+        reward = rewards - costs
+
+        reward_info = {
+            "reward_forward": forward_reward,
+            "reward_survive": healthy_reward,
+            "reward_ctrl": -ctrl_cost,
+            "reward_contact": -contact_cost,
+            "reward_interaction": -interaction_cost,
+            "reward_total": reward,
+        }
+
+        if int(os.getenv("DEBUG", "0")) >= 2:
+            print(f"{reward_info=}")
+
+        return reward, reward_info
 
     def reset_model(self):
-        # if randomized pos
         qpos = self.init_qpos
-        if self.random_init:
-            qpos[:2] = self.np_random.uniform(size=2, low=-2, high=2)
-        qvel = self.init_qvel  # + self.np_random.randn(self.model.nv) * .1
+        qvel = self.init_qvel
+        if self._random_init:
+            qpos += self.np_random.uniform(
+                low=-self._reset_noise_scale,
+                high=self._reset_noise_scale,
+                size=self.model.nq,
+            )
+            qvel += self._reset_noise_scale * self.np_random.standard_normal(
+                self.model.nv
+            )
 
-        if self._non_zero_reset:
-            """Now the reset is supposed to be to a non-zero location"""
-            reset_location = self._get_reset_location()
-            qpos[:2] = reset_location
+        # if self._non_zero_reset:
+        #     reset_location = self._get_reset_location()
+        #     qpos[:2] = reset_location
 
-        # Set everything other than ant to original position and 0 velocity.
-        qpos[15:] = self.init_qpos[15:]
-        qvel[14:] = 0.0
         self.set_state(qpos, qvel)
+
         return self._get_obs()
+
+    def print_mujoco_data(self):
+        print(f"{self.data.energy=}")
+
+        print(f"{self.data.qpos=}")
+        print(f"{self.data.qvel=}")
+        print(f"{self.data.act=}")
+
+        print(f"{self.data.ctrl=}")
+        print(f"{self.data.qfrc_applied=}")
+        print(f"{self.data.xfrc_applied=}")
+
+        print(f"{self.data.qacc=}")
+        print(f"{self.data.act_dot=}")
+
+        print(f"{self.data.xpos=}")
+        print(f"{self.data.xquat=}")
+
+        print(f"{self.data.actuator_length=}")
+        print(f"{self.data.actuator_moment=}")
+
+        print(f"{self.data.crb=}")
+
+        print(f"{self.data.actuator_velocity=}")
+
+        print(f"{self.data.cvel=}")
+
+        print(f"{self.data.qfrc_bias=}")
+
+        print(f"{self.data.qfrc_passive=}")
+
+        print(f"{self.data.actuator_force=}")
+        print(f"{self.data.qfrc_actuator=}")
+
+        print(f"{self.data.qfrc_smooth=}")
+        print(f"{self.data.qacc_smooth=}")
+
+        print(f"{self.data.cacc=}")
+        print(f"{self.data.cfrc_int=}")
+        print(f"{self.data.cfrc_ext=}")
 
     def viewer_setup(self):
         self.viewer.cam.distance = self.model.stat.extent * 1.5
@@ -165,10 +453,27 @@ class OrpheusLocomotionEnv(OrpheusEnv):
 
     def __init__(
         self,
+        xml_path: str = BASE_ENV.DEFAULT_XML_PATH,
+        frame_skip: int = 5,
+        velocity_controller_kp: float = 0.5,
+        velocity_controller_ki: float = 0.1,
+        healthy_reward_weight: float = 1.0,
+        forward_reward_weight: float = 1.0,
+        ctrl_cost_weight: float = 0.5,
+        contact_cost_weight: float = 5e-4,
+        interaction_cost_weight: float = 5e-4,
+        healthy_angle_range: Tuple[float, float] = (-0.785, 0.785),
+        ctrl_torque_range: Tuple[float, float] = (-1.0, 1.0),
+        contact_force_range: Tuple[float, float] = (-1.0, 1.0),
+        interaction_force_range: Tuple[float, float] = (-1.0, 1.0),
+        reset_noise_scale: float = 0.1,
+        non_zero_reset: bool = False,
+        random_init: bool = False,
+        exclude_current_position_from_observation: bool = True,
+        exclude_current_velocity_from_observation: bool = True,
+        include_cfrc_ext_in_const: bool = True,
+        include_cfrc_int_in_cost: bool = True,
         # goal_sampler=goal_reaching_env.disk_goal_sampler,
-        file_path=None,
-        expose_all_qpos=False,
-        non_zero_reset=False,
         eval=False,
         reward_type="dense",
         **kwargs,
@@ -178,10 +483,25 @@ class OrpheusLocomotionEnv(OrpheusEnv):
         # )
         OrpheusEnv.__init__(
             self,
-            file_path=file_path,
-            expose_all_qpos=expose_all_qpos,
-            expose_body_coms=None,
-            expose_body_comvels=None,
+            xml_path=xml_path,
+            frame_skip=frame_skip,
+            velocity_controller_kp=velocity_controller_kp,
+            velocity_controller_ki=velocity_controller_ki,
+            healthy_reward_weight=healthy_reward_weight,
+            forward_reward_weight=forward_reward_weight,
+            ctrl_cost_weight=ctrl_cost_weight,
+            contact_cost_weight=contact_cost_weight,
+            interaction_cost_weight=interaction_cost_weight,
+            healthy_angle_range=healthy_angle_range,
+            ctrl_torque_range=ctrl_torque_range,
+            contact_force_range=contact_force_range,
+            interaction_force_range=interaction_force_range,
+            reset_noise_scale=reset_noise_scale,
             non_zero_reset=non_zero_reset,
+            random_init=random_init,
+            exclude_current_position_from_observation=exclude_current_position_from_observation,
+            exclude_current_velocity_from_observation=exclude_current_velocity_from_observation,
+            include_cfrc_ext_in_const=include_cfrc_ext_in_const,
+            include_cfrc_int_in_cost=include_cfrc_int_in_cost,
             **kwargs,
         )

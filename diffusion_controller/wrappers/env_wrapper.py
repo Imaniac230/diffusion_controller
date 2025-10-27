@@ -3,36 +3,32 @@ import numpy as np
 
 
 class EnvWrapper:
-    def __init__(self, env):
+    def __init__(self, env, dt=None):
         self.env = env
-        # self.observation_space = np.zeros(self.env.observation_space['observation'].shape[1])
         self.observation_space = np.zeros(self.env.observation_space.shape[1])
         self.action_space = np.zeros(self.env.action_space.shape[1])
-        self.max_episode_length = 100
+        self.max_episode_length = env.spec.max_episode_steps
         self.device = torch.device("cuda:0")
+        self.dt = dt
 
     def reset(self):
         ob, _ = self.env.reset()
-        # ob = self.cast(ob["observation"])
-        ob = self.cast(ob, dtype=torch.float32)
-        return self.cast(ob)
+        return self.cast(ob, dtype=torch.float32)
 
     def step(self, actions):
-        actions = actions.cpu().numpy()
-        next_obs, rewards, terminated, truncated, infos = self.env.step(actions)
-        # next_obs = self.cast(next_obs["observation"])
-        next_obs = self.cast(next_obs, dtype=torch.float32)
+        next_observations, rewards, terminated, truncated, infos = self.env.step(
+            actions.cpu().numpy()
+        )
         dones = np.logical_or(terminated, truncated)
-        timeout = torch.tensor(truncated).bool().to(self.device)
-        success = torch.tensor(terminated).to(self.device)
-        info_ret = {"time_outs": timeout, "success": success}
+        timeouts = torch.tensor(truncated).bool().to(self.device)
+        successes = torch.tensor(terminated).to(self.device)
+        info_ret = {"time_outs": timeouts, "success": successes}
         return (
-            self.cast(next_obs),
+            self.cast(next_observations, dtype=torch.float32),
             self.cast(rewards),
             self.cast(dones).long(),
             info_ret,
         )
 
     def cast(self, x, dtype=None):
-        x = torch.tensor(x, dtype=dtype).to(self.device)
-        return x
+        return torch.tensor(x, dtype=dtype).to(self.device)

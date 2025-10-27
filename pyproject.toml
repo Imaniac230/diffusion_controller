@@ -5,7 +5,7 @@ description = "Learning robust locomotion using online DiffusionPG"
 authors = ["Anonymous"]
 
 [tool.poetry.dependencies]
-python = ">=3.7, <=3.10"
+python = ">=3.7, ^3.10"
 gymnasium = "^0.29.1"
 hydra-core = "^1.2.0"
 loguru = ">=0.6.0"

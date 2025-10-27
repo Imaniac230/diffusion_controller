@@ -1,22 +1,24 @@
-from itertools import count
 import hydra
-import gymnasium
 import torch
 import json
 import datetime
 import time
+import gymnasium as gym
+from itertools import count
 from loguru import logger
 from omegaconf import DictConfig
 from PIL import Image
 from pathlib import Path
 
 from ddiffpg.algo import alg_name_to_path
-from ddiffpg.utils.common import load_class_from_path
-from ddiffpg.utils.common import set_random_seed
-from ddiffpg.utils.common import capture_keyboard_interrupt
-from ddiffpg.utils.model_util import load_model
-from ddiffpg.utils.model_util import save_model
-from ddiffpg.utils.common import Tracker, preprocess_cfg
+from ddiffpg.utils.common import (
+    load_class_from_path,
+    set_random_seed,
+    capture_keyboard_interrupt,
+    Tracker,
+    preprocess_cfg,
+)
+from ddiffpg.utils.model_util import load_model, save_model
 from ddiffpg.utils.plot_util import plot_hierarchy
 from ddiffpg.utils.torch_util import add_embedding
 
@@ -38,30 +40,35 @@ def main(cfg: DictConfig):
     stats_file: str = "stats/stats.jsonl"
     time_file: str = "stats/time.txt"
     start_time = time.time()
+    with open(stats_file, "w") as f:
+        f.write("")
     with open(time_file, "w") as f:
         f.write(f"train start: {datetime.datetime.now():%Y-%m-%d %H:%M:%S}\n")
 
-    env = EnvWrapper(
-        gymnasium.make_vec(cfg.env.name, num_envs=cfg.num_envs, render_mode="human")
-    )
-    eval_env = EnvWrapper(gymnasium.make_vec(cfg.env.name, num_envs=cfg.eval_num_envs))
+    logger.info(f"Creating {cfg.num_envs} '{cfg.env.name}' environments.")
+    env = EnvWrapper(gym.make_vec(cfg.env.name, num_envs=cfg.num_envs))
+    eval_env = EnvWrapper(gym.make_vec(cfg.env.name, num_envs=cfg.eval_num_envs))
 
     algo_name = cfg.algo.name
     if "Agent" not in algo_name:
         algo_name = "Agent" + algo_name
+    logger.info(f"Creating '{algo_name}' agent.")
     agent_class = load_class_from_path(algo_name, alg_name_to_path[algo_name])
     agent = agent_class(env=env, cfg=cfg)
 
     if cfg.artifact is not None:
-        load_model(agent.actor, "actor", cfg)
-        load_model(agent.critic, "critic", cfg)
+        load_model(agent.actor, "actor", cfg, path=diffusion_controller.LIB_PATH)
+        load_model(agent.critic, "critic", cfg, path=diffusion_controller.LIB_PATH)
         if cfg.algo.obs_norm:
-            load_model(agent.obs_rms, "obs_rms", cfg)
+            load_model(
+                agent.obs_rms, "obs_rms", cfg, path=diffusion_controller.LIB_PATH
+            )
 
     global_steps = 0
     agent.reset_agent()
     ret_max = float("-inf")
 
+    logger.info(f"Exploring randomly for {cfg.algo.warm_up} steps.")
     steps = agent.explore_env(env, cfg.algo.warm_up, random=True)
     agent.diffusion_buffer.update_cluster()
     agent.explore_embedding = agent.diffusion_buffer.embeddings[0]
