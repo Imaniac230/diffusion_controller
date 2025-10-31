@@ -1,5 +1,4 @@
 import os
-import math
 import numpy as np
 import xml.etree.ElementTree as ET
 from scipy.spatial.transform import Rotation as R
@@ -9,6 +8,7 @@ from gymnasium import utils, spaces
 from gymnasium.envs.mujoco import mujoco_env
 
 import diffusion_controller
+from diffusion_controller.env.locomotion import goal_reaching_env
 
 GYM_ASSETS_DIR = os.path.join(diffusion_controller.LIB_PATH, "env/locomotion/assets")
 
@@ -185,6 +185,7 @@ class OrpheusEnv(mujoco_env.MujocoEnv, utils.EzPickle):
 
         # TODO(env-random-init): implement random initialization and decide which parameters should be randomized
         # friction, solimpedance, ...
+        # DeprecationWarning: Conversion of an array with ndim > 0 to a scalar is deprecated, and will error in future. Ensure you extract a single element from your array before performing this operation. (Deprecated NumPy 1.25.)
         field = np.zeros((int(self.model.hfield_nrow), int(self.model.hfield_ncol)))
         field[200][210] = 0.1
         self.model.hfield_data = field.flat[:]
@@ -203,7 +204,7 @@ class OrpheusEnv(mujoco_env.MujocoEnv, utils.EzPickle):
             "qvel": self.data.qvel.flat[self._qvel_start_idx :].size,
             "actuator_force": self.data.actuator_force.size,
             # "qacc": self.data.qacc.flat[: self._qacc_end_idx].size,
-            "qacc": self.data.cacc[1][-self._qacc_end_idx :].size,
+            "cacc": self.data.cacc[1][-self._qacc_end_idx :].size,
         }
 
     @property
@@ -213,10 +214,9 @@ class OrpheusEnv(mujoco_env.MujocoEnv, utils.EzPickle):
     @property
     def control_cost(self) -> float:
         min_torque, max_torque = self._ctrl_torque_range
-        # TODO: use use unlimited torques (after gearing) and clip them instead of the action space values (before gearing)?
         return (
             np.square(
-                np.clip(self.data.qfrc_actuator.flat.copy()[7:], min_torque, max_torque)
+                np.clip(self.data.actuator_force.copy(), min_torque, max_torque)
             ).sum()
             * self._ctrl_cost_weight
         )
@@ -328,10 +328,10 @@ class OrpheusEnv(mujoco_env.MujocoEnv, utils.EzPickle):
         # self.print_mujoco_data()
 
         if int(os.getenv("DEBUG", "0")) >= 1:
-            print(f"positions:     {[f'{p:.9f}' for p in position]}")
-            print(f"velocities:    {[f'{v:.9f}' for v in velocity]}")
-            print(f"torques:       {[f'{t:.9f}' for t in torque]}")
-            print(f"accelerations: {[f'{a:.9f}' for a in acceleration]}")
+            print(f"positions:      {[f'{p:.9f}' for p in position]}")
+            print(f"velocities:     {[f'{v:.9f}' for v in velocity]}")
+            print(f"torques:        {[f'{t:.9f}' for t in torque]}")
+            print(f"accelerations:  {[f'{a:.9f}' for a in acceleration]}")
             print()
 
         return np.concatenate([position, velocity, torque, acceleration])
@@ -362,7 +362,11 @@ class OrpheusEnv(mujoco_env.MujocoEnv, utils.EzPickle):
         }
 
         if int(os.getenv("DEBUG", "0")) >= 2:
-            print(f"{reward_info=}")
+            info = {
+                k: f"{v:.4f}" if isinstance(v, float) else v
+                for k, v in reward_info.items()
+            }
+            print(f"{info=}\n")
 
         return reward, reward_info
 
@@ -435,19 +439,21 @@ class OrpheusEnv(mujoco_env.MujocoEnv, utils.EzPickle):
         # self.viewer.cam.lookat[1] += 0.5
         # print(self.viewer.cam.lookat[3])
 
-    def get_xy(self):
-        return self.data.qpos[:2]
+    @property
+    def position_xy(self):
+        return self.data.qpos.flat.copy()[:2]
 
-    def set_xy(self, xy):
-        qpos = np.copy(self.data.qpos)
-        qpos[0] = xy[0]
-        qpos[1] = xy[1]
-        qvel = self.data.qvel
-        self.set_state(qpos, qvel)
+    # TODO: always condition on full 6-DOF or constrain by physical robot kinematics?
+    # TODO: should this be a property if it is called from an external non-inheriting class?
+    @property
+    def velocity(self):
+        velocity = self.data.qvel.flat.copy()[:6]
+        velocity[0:3] = self.base_transform[0:3, 0:3].T @ velocity[0:3]
+        return velocity
 
 
-class OrpheusLocomotionEnv(OrpheusEnv):
-    """Ant locomotion rewarded for goal-reaching."""
+class OrpheusLocomotionEnv(goal_reaching_env.GoalReachingEnv, OrpheusEnv):  # type: ignore
+    """Orpheus locomotion rewarded for goal-reaching."""
 
     BASE_ENV = OrpheusEnv
 
@@ -458,7 +464,7 @@ class OrpheusLocomotionEnv(OrpheusEnv):
         velocity_controller_kp: float = 0.5,
         velocity_controller_ki: float = 0.1,
         healthy_reward_weight: float = 1.0,
-        forward_reward_weight: float = 1.0,
+        forward_reward_weight: float = 0.0,
         ctrl_cost_weight: float = 0.5,
         contact_cost_weight: float = 5e-4,
         interaction_cost_weight: float = 5e-4,
@@ -473,14 +479,16 @@ class OrpheusLocomotionEnv(OrpheusEnv):
         exclude_current_velocity_from_observation: bool = True,
         include_cfrc_ext_in_const: bool = True,
         include_cfrc_int_in_cost: bool = True,
-        # goal_sampler=goal_reaching_env.disk_goal_sampler,
-        eval=False,
-        reward_type="dense",
+        goal_sampler=goal_reaching_env.differential_goal_sampler,
+        success_reward_weight: float = 10.0,
+        goal_cost_weight: float = 1.0,
+        step_cost_weight: float = 1e-3,
+        goal_norm_limit: float = 0.15,
+        steps_until_success: int = 3,
+        sparse_reward: bool = False,
+        continuing_task: bool = False,
         **kwargs,
     ):
-        # goal_reaching_env.GoalReachingEnv.__init__(
-        #     self, goal_sampler, eval=eval, reward_type=reward_type
-        # )
         OrpheusEnv.__init__(
             self,
             xml_path=xml_path,
@@ -504,4 +512,15 @@ class OrpheusLocomotionEnv(OrpheusEnv):
             include_cfrc_ext_in_const=include_cfrc_ext_in_const,
             include_cfrc_int_in_cost=include_cfrc_int_in_cost,
             **kwargs,
+        )
+        goal_reaching_env.GoalReachingEnv.__init__(
+            self,
+            goal_sampler,
+            success_reward_weight=success_reward_weight,
+            goal_cost_weight=goal_cost_weight,
+            step_cost_weight=step_cost_weight,
+            goal_norm_limit=goal_norm_limit,
+            steps_until_success=steps_until_success,
+            sparse_reward=sparse_reward,
+            continuing_task=continuing_task,
         )

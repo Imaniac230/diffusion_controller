@@ -1,17 +1,18 @@
 import torch
 import hydra
-import gymnasium as gym
 import time
+import gymnasium as gym
+import numpy as np
 from omegaconf import DictConfig
 from loguru import logger
 
 from ddiffpg.algo import alg_name_to_path
-from ddiffpg.utils.model_util import load_model
 from ddiffpg.utils.common import set_random_seed, preprocess_cfg, load_class_from_path
 from ddiffpg.utils.torch_util import add_embedding
 
 import diffusion_controller
 from diffusion_controller.wrappers.env_wrapper import EnvWrapper
+from diffusion_controller.utils.model_util import load_model
 
 
 @hydra.main(
@@ -23,6 +24,9 @@ def play(cfg: DictConfig):
 
     # rng = np.random.default_rng()
 
+    def goal(np_random=None):
+        return (np.array([1.0, 0.0]), [True, False, False, False, False, True])
+
     cfg = preprocess_cfg(cfg)
     set_random_seed(cfg.seed)
 
@@ -32,6 +36,7 @@ def play(cfg: DictConfig):
         gym.make_vec(
             cfg.env.name,
             num_envs=cfg.num_envs,
+            goal_sampler=goal,
             render_mode="rgb_array" if cfg.num_envs > rendering_limit else "human",
         ),
         dt=dt,
@@ -51,10 +56,10 @@ def play(cfg: DictConfig):
     logger.info(f"Creating '{algo_name}' agent.")
     agent_class = load_class_from_path(algo_name, alg_name_to_path[algo_name])
     agent = agent_class(env=env, cfg=cfg)
-    load_model(agent.actor, "actor", cfg, path=diffusion_controller.LIB_PATH)
-    # load_model(agent.critic, "critic", cfg, path=diffusion_controller.LIB_PATH)
+    load_model(agent.actor, "actor", cfg)
+    # load_model(agent.critic, "critic", cfg)
     if cfg.algo.obs_norm:
-        load_model(agent.obs_rms, "obs_rms", cfg, path=diffusion_controller.LIB_PATH)
+        load_model(agent.obs_rms, "obs_rms", cfg)
 
     # agent.eval()
     # logger.info(sum([p.numel() for p in agent.parameters()]) / 1e3, 'K parameters')

@@ -18,12 +18,12 @@ from ddiffpg.utils.common import (
     Tracker,
     preprocess_cfg,
 )
-from ddiffpg.utils.model_util import load_model, save_model
 from ddiffpg.utils.plot_util import plot_hierarchy
 from ddiffpg.utils.torch_util import add_embedding
 
 import diffusion_controller
 from diffusion_controller.wrappers.env_wrapper import EnvWrapper
+from diffusion_controller.utils.model_util import load_model, save_model
 
 
 @hydra.main(
@@ -46,7 +46,10 @@ def main(cfg: DictConfig):
         f.write(f"train start: {datetime.datetime.now():%Y-%m-%d %H:%M:%S}\n")
 
     logger.info(f"Creating {cfg.num_envs} '{cfg.env.name}' environments.")
-    env = EnvWrapper(gym.make_vec(cfg.env.name, num_envs=cfg.num_envs))
+    goal_mask = gym.make(cfg.env.name).unwrapped._goal_mask
+    env = EnvWrapper(
+        gym.make_vec(cfg.env.name, num_envs=cfg.num_envs), goal_mask=goal_mask
+    )
     eval_env = EnvWrapper(gym.make_vec(cfg.env.name, num_envs=cfg.eval_num_envs))
 
     algo_name = cfg.algo.name
@@ -57,12 +60,10 @@ def main(cfg: DictConfig):
     agent = agent_class(env=env, cfg=cfg)
 
     if cfg.artifact is not None:
-        load_model(agent.actor, "actor", cfg, path=diffusion_controller.LIB_PATH)
-        load_model(agent.critic, "critic", cfg, path=diffusion_controller.LIB_PATH)
+        load_model(agent.actor, "actor", cfg)
+        load_model(agent.critic, "critic", cfg)
         if cfg.algo.obs_norm:
-            load_model(
-                agent.obs_rms, "obs_rms", cfg, path=diffusion_controller.LIB_PATH
-            )
+            load_model(agent.obs_rms, "obs_rms", cfg)
 
     global_steps = 0
     agent.reset_agent()
@@ -125,8 +126,6 @@ def main(cfg: DictConfig):
                     if Z is not None:
                         print("Hierarchy threshold:", 0.7 * max(Z[:, 2]))
                         hierarchy_img = plot_hierarchy(Z)
-                        # hierarchy_img = wandb.Image(hierarchy_img)
-                        # wandb.log({'hierarchy': hierarchy_img})
                         Image.fromarray(hierarchy_img).save("images/hierarchy.png")
 
                 Q_dicts = []
@@ -140,6 +139,7 @@ def main(cfg: DictConfig):
                     ret_max=f"{ret_mean}",
                     embedding=agent.diffusion_buffer.embeddings,
                     coverage=None,
+                    goal_mask=env.goal_mask,
                 )
 
             eval_info = {

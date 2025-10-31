@@ -3,17 +3,20 @@ import numpy as np
 
 
 class EnvWrapper:
-    def __init__(self, env, dt=None):
+    def __init__(self, env, dt=None, goal_mask=None):
         self.env = env
-        self.observation_space = np.zeros(self.env.observation_space.shape[1])
+        self.observation_space = np.zeros(
+            self.env.observation_space["observation"].shape[1]
+        )
         self.action_space = np.zeros(self.env.action_space.shape[1])
         self.max_episode_length = env.spec.max_episode_steps
         self.device = torch.device("cuda:0")
         self.dt = dt
+        self.goal_mask = goal_mask
 
     def reset(self):
         ob, _ = self.env.reset()
-        return self.cast(ob, dtype=torch.float32)
+        return self.cast(ob["observation"], dtype=torch.float32)
 
     def step(self, actions):
         next_observations, rewards, terminated, truncated, infos = self.env.step(
@@ -24,7 +27,7 @@ class EnvWrapper:
         successes = torch.tensor(terminated).to(self.device)
         info_ret = {"time_outs": timeouts, "success": successes}
         return (
-            self.cast(next_observations, dtype=torch.float32),
+            self.cast(next_observations["observation"], dtype=torch.float32),
             self.cast(rewards),
             self.cast(dones).long(),
             info_ret,
