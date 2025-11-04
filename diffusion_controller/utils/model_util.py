@@ -8,7 +8,8 @@ import diffusion_controller
 def load_model(model, model_type, cfg):
     logger.info(f"Loading model: '{model_type}'.")
     weights = torch.load(
-        Path(diffusion_controller.LIB_PATH.parent.joinpath(cfg.artifact).as_posix())
+        Path(diffusion_controller.LIB_PATH.parent.joinpath(cfg.artifact).as_posix()),
+        map_location=torch.device(cfg.device),
     )
 
     if model_type in ["actor", "critic", "obs_rms"]:
