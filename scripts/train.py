@@ -31,6 +31,7 @@ from diffusion_controller.utils.model_util import load_model, save_model
     config_name="default",
 )
 def main(cfg: DictConfig):
+    # TODO: check effect of modified params: cluster_threshold, max_step, use_downsampling
     cfg = preprocess_cfg(cfg)
     set_random_seed(cfg.seed)
     # capture_keyboard_interrupt()
@@ -46,11 +47,13 @@ def main(cfg: DictConfig):
         f.write(f"train start: {datetime.datetime.now():%Y-%m-%d %H:%M:%S}\n")
 
     logger.info(f"Creating {cfg.num_envs} '{cfg.env.name}' environments.")
-    goal_mask = gym.make(cfg.env.name).unwrapped._goal_mask
+    goal_mask = gym.make(cfg.env.name).unwrapped.goal_mask
     env = EnvWrapper(
         gym.make_vec(cfg.env.name, num_envs=cfg.num_envs), goal_mask=goal_mask
     )
-    eval_env = EnvWrapper(gym.make_vec(cfg.env.name, num_envs=cfg.eval_num_envs))
+    eval_env = EnvWrapper(
+        gym.make_vec(cfg.env.name, continuing_task=False, num_envs=cfg.eval_num_envs)
+    )
 
     algo_name = cfg.algo.name
     if "Agent" not in algo_name:
@@ -68,6 +71,7 @@ def main(cfg: DictConfig):
     global_steps = 0
     agent.reset_agent()
     ret_max = float("-inf")
+    checkpoint_target: float = 10.0
 
     logger.info(f"Exploring randomly for {cfg.algo.warm_up} steps.")
     steps = agent.explore_env(env, cfg.algo.warm_up, random=True)
@@ -92,8 +96,9 @@ def main(cfg: DictConfig):
             current_lengths = torch.zeros(
                 num_envs, dtype=torch.float32, device=cfg.device
             )
-            traj_states = []
             obs = eval_env.reset()
+            # TODO: check if this doesn't actually continue sampling new rewards and steps
+            # after an envronment has already finished with a successful goal
             for _ in range(max_step):  # run an episode
                 if cfg.algo.obs_norm:
                     action = actor(normalizer.normalize(obs))
@@ -102,12 +107,10 @@ def main(cfg: DictConfig):
                     obs = add_embedding(
                         obs, torch.zeros(cfg.algo.embedding_dim, device=obs.device)
                     )
-                    # print(f"action: {obs=}")
                     action = actor(obs).detach()
                 next_obs, reward, done, info = eval_env.step(action)
                 current_returns += reward
                 current_lengths += 1
-                traj_states.append(obs[:, :2].cpu().numpy())
                 env_done_indices = torch.where(done)[0]
                 return_tracker.update(current_returns[env_done_indices])
                 step_tracker.update(current_lengths[env_done_indices])
@@ -141,6 +144,18 @@ def main(cfg: DictConfig):
                     coverage=None,
                     goal_mask=env.goal_mask,
                 )
+                if (ret_mean - checkpoint_target) > 5:
+                    save_model(
+                        path=f"models/model_{int(ret_mean)}.pth",
+                        actor=actor.state_dict(),
+                        critic=Q_dicts,
+                        rms=normalizer.get_states() if cfg.algo.obs_norm else None,
+                        ret_max=f"{ret_mean}",
+                        embedding=agent.diffusion_buffer.embeddings,
+                        coverage=None,
+                        goal_mask=env.goal_mask,
+                    )
+                    checkpoint_target = ret_mean
 
             eval_info = {
                 "eval/return": ret_mean.item(),

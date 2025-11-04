@@ -1,29 +1,66 @@
 import os
 import numpy as np
-from typing import Tuple
 from gymnasium import spaces
+from typing import Tuple, List, Union
 
 
-def full_body_goal_sampler(np_random):
-    angular = np_random.uniform(low=-np.pi, high=np.pi, size=3)
+def full_body_goal_sampler(np_random) -> Tuple[np.ndarray, List[bool]]:
+    angular = np_random.uniform(low=-2.0, high=2.0, size=3)
     linear = np_random.uniform(low=-1.0, high=1.0, size=3)
     return (np.concatenate([linear, angular]), [True, True, True, True, True, True])
 
 
-def differential_goal_sampler(np_random):
-    yaw_rate = np_random.uniform(low=-np.pi, high=np.pi)
+def differential_goal_sampler(np_random) -> Tuple[np.ndarray, List[bool]]:
+    yaw_rate = np_random.uniform(low=-2.0, high=2.0)
     x_velocity = np_random.uniform(low=-1.0, high=1.0)
     return (np.array([x_velocity, yaw_rate]), [True, False, False, False, False, True])
 
 
-def omnidirectional_goal_sampler(np_random):
-    yaw_rate = np_random.uniform(low=-np.pi, high=np.pi)
+def omnidirectional_goal_sampler(np_random) -> Tuple[np.ndarray, List[bool]]:
+    yaw_rate = np_random.uniform(low=-2.0, high=2.0)
     x_velocity = np_random.uniform(low=-1.0, high=1.0)
     y_velocity = np_random.uniform(low=-1.0, high=1.0)
     return (
         np.array([x_velocity, y_velocity, yaw_rate]),
         [True, True, False, False, False, True],
     )
+
+
+class GoalScheduler:
+    def __init__(
+        self, np_random, goal_sampler, random_noise_scale: float = 0.1
+    ) -> None:
+        self.np_random = np_random
+
+        self._goal_sampler = goal_sampler
+        self._random_noise_scale = random_noise_scale
+
+        # NOTE: Initialize with a random goal from the given sampler
+        self._goal, self._goal_mask = self._goal_sampler(self.np_random)
+
+    @property
+    def goal(self) -> np.ndarray:
+        return self._goal
+
+    @property
+    def goal_mask(self) -> Tuple[bool]:
+        return self._goal_mask
+
+    def new_goal(self, success: bool, add_random_noise: bool = True):
+        if success:
+            self.reset()
+        elif add_random_noise:
+            self._goal += self.np_random.uniform(
+                low=-self._random_noise_scale,
+                high=self._random_noise_scale,
+                size=self._goal.size,
+            )
+
+    def reset(self, goal: Union[np.ndarray, None] = None):
+        if goal is None:
+            self._goal, _ = self._goal_sampler(self.np_random)
+        else:
+            self._goal = goal
 
 
 class GoalReachingEnv(object):
@@ -34,39 +71,50 @@ class GoalReachingEnv(object):
     def __init__(
         self,
         goal_sampler,
-        success_reward_weight: float = 10.0,
+        close_reward_weight: float = 10.0,
+        success_reward_weight: float = 100.0,
         goal_cost_weight: float = 1.0,
-        step_cost_weight: float = 1e-3,
-        goal_norm_limit: float = 0.15,
-        steps_until_success: int = 3,
+        step_cost_weight: float = 5e-3,
+        goal_norm_close_limit: float = 0.2,
+        goal_norm_success_limit: float = 0.15,
+        steps_until_success: int = 5,
+        goal_random_noise_scale: float = 0.1,
+        goal_add_random_noise: bool = True,
         sparse_reward: bool = False,
         continuing_task: bool = True,
     ):
         assert self.BASE_ENV is not None, "Must be specified by child class."
 
+        self._close_reward_weight = close_reward_weight
         self._success_reward_weight = success_reward_weight
         self._goal_cost_weight = goal_cost_weight
         self._step_cost_weight = step_cost_weight
-        self._norm_limit = goal_norm_limit
+        self._norm_close_limit = goal_norm_close_limit
+        self._norm_success_limit = goal_norm_success_limit
         self._steps_until_success = steps_until_success
+        self._goal_add_random_noise = goal_add_random_noise
         self._sparse_reward = sparse_reward
         self._continuing_task = continuing_task
 
-        self._goal_sampler = goal_sampler
-
-        self._goal, self._goal_mask = self._goal_sampler(self.np_random)
-        assert len(self._goal.shape) == 1, "Goal must be a one-dimensional array."
-        assert len(self._goal_mask) == len(self.velocity), (
+        self._goal_scheduler = GoalScheduler(
+            self.np_random, goal_sampler, goal_random_noise_scale
+        )
+        assert len(self._goal_scheduler.goal.shape) == 1, (
+            "Goal must be a one-dimensional array."
+        )
+        assert len(self._goal_scheduler.goal_mask) == len(self.velocity), (
             "Goal mask size must match the full velocity observation size."
         )
-        assert self.velocity[self._goal_mask].shape == self._goal.shape, (
-            "Achieved goal shape must match desired goal shape."
-        )
+        assert (
+            self.velocity[self._goal_scheduler.goal_mask].shape
+            == self._goal_scheduler.goal.shape
+        ), "Achieved goal shape must match desired goal shape."
 
-        self._unsuccess_steps = 0
-        self._success_steps = 0
+        self._unsuccess_steps: int = 0
+        self._success_steps: int = 0
+        self._successful: bool = False
 
-        num_obs = len(self._goal)
+        num_obs = len(self._goal_scheduler.goal)
         low = np.concatenate([self.observation_space.low, -np.inf * np.ones(num_obs)])
         high = np.concatenate([self.observation_space.high, np.inf * np.ones(num_obs)])
         shape = (self.observation_space.shape[0] + num_obs,)
@@ -86,33 +134,61 @@ class GoalReachingEnv(object):
 
     @property
     def achieved_goal(self):
-        return self.velocity[self._goal_mask]
+        return self.velocity[self._goal_scheduler.goal_mask]
 
-    def check_goal_dense(self) -> Tuple[bool, float]:
-        cost = float(np.linalg.norm(self.achieved_goal - self._goal))
-        if (cost <= self._norm_limit) and (
+    @property
+    def goal(self) -> np.ndarray:
+        return self._goal_scheduler.goal
+
+    @property
+    def goal_mask(self) -> Tuple[bool]:
+        return self._goal_scheduler.goal_mask
+
+    def _get_rew_dense(self):
+        cost = float(np.linalg.norm(self.achieved_goal - self._goal_scheduler.goal))
+
+        if (cost <= self._norm_success_limit) and (
             self._success_steps >= self._steps_until_success
         ):
             self._unsuccess_steps = 0
             self._success_steps = 0
-            return True, self._success_reward_weight
-
-        if cost <= self._norm_limit:
+            reward = self._success_reward_weight
+            info = {"is_goal_success": True, "reward_goal": reward, "reward_step": 0}
+        elif cost <= self._norm_success_limit:
             self._success_steps += 1
-            return False, self._success_reward_weight
+            reward = self._success_reward_weight
+            info = {"is_goal_success": False, "reward_goal": reward, "reward_step": 0}
+        elif cost <= self._norm_close_limit:
+            reward = self._close_reward_weight
+            info = {"is_goal_success": False, "reward_goal": reward, "reward_step": 0}
+        else:
+            self._success_steps = 0
+            self._unsuccess_steps += 1
+            step_cost = self._step_cost_weight
+            # TODO: test what effect this will have on learning when the cost is gradually increased by an internal timestep
+            # step_cost = self._unsuccess_steps * self._step_cost_weight
+            goal_cost = cost * self._goal_cost_weight
+            reward = -goal_cost - step_cost
+            info = {
+                "is_goal_success": False,
+                "reward_goal": -goal_cost,
+                "reward_step": -step_cost,
+            }
 
-        self._success_steps = 0
-        self._unsuccess_steps += 1
-        return (
-            False,
-            -(cost * self._goal_cost_weight)
-            - (self._unsuccess_steps * self._step_cost_weight),
-        )
+        return reward, info
 
-    def check_goal_sparse(self) -> Tuple[bool, float]:
-        if np.linalg.norm(self.achieved_goal - self._goal) <= self._norm_limit:
-            return True, self._success_reward_weight
-        return False, 0.0
+    def _get_rew_sparse(self):
+        if (
+            np.linalg.norm(self.achieved_goal - self._goal_scheduler.goal)
+            <= self._norm_success_limit
+        ):
+            reward = self._success_reward_weight
+            info = {"is_goal_success": True, "reward_goal": reward}
+        else:
+            reward = 0.0
+            info = {"is_goal_success": False, "reward_goal": reward}
+
+        return reward, info
 
     def step(self, action):
         observations, reward, base_terminated, base_truncated, info = (
@@ -120,9 +196,10 @@ class GoalReachingEnv(object):
         )
 
         terminated = False
-        if info["is_goal_success"]:
+        self._successful = info["is_goal_success"]
+        if self._successful:
             if self._continuing_task:
-                self.set_target_goal()
+                self._goal_scheduler.new_goal(success=self._successful)
             else:
                 terminated = True
 
@@ -138,27 +215,26 @@ class GoalReachingEnv(object):
         base_observations = self.BASE_ENV._get_obs(self)
 
         # TODO(goal-direction): use a simple element diff or tune more for lin/ang velocity, or just pass the goal explicitly?
-        goal_direction = self._goal - self.achieved_goal
+        goal_direction = self._goal_scheduler.goal - self.achieved_goal
 
         if int(os.getenv("DEBUG", "0")) >= 1:
             print(f"goal direction: {[f'{gd:.9f}' for gd in goal_direction]}")
             print(f"goal achieved:  {[f'{v:.9f}' for v in self.achieved_goal]}")
-            print(f"goal desired:   {[f'{g:.9f}' for g in self._goal]}")
+            print(f"goal desired:   {[f'{g:.9f}' for g in self._goal_scheduler.goal]}")
             print()
 
         return {
             "observation": np.concatenate([base_observations, goal_direction]),
             "achieved_goal": self.achieved_goal,
-            "desired_goal": self._goal,
+            "desired_goal": self._goal_scheduler.goal,
         }
 
     def _get_rew(self, x_velocity: float):
         base_reward, base_info = self.BASE_ENV._get_rew(self, x_velocity)
 
-        success, reward = (
-            self.check_goal_sparse() if self._sparse_reward else self.check_goal_dense()
+        reward, reward_info = (
+            self._get_rew_sparse() if self._sparse_reward else self._get_rew_dense()
         )
-        reward_info = {"is_goal_success": success, "reward_goal": reward}
 
         if not self._sparse_reward:
             reward += base_reward
@@ -168,18 +244,22 @@ class GoalReachingEnv(object):
 
         if int(os.getenv("DEBUG", "0")) >= 2:
             info = {
-                k: f"{v:.4f}" if isinstance(v, float) else v
-                for k, v in reward_info.items()
+                k: reward_info[k]
+                for k in reward_info
+                if k not in base_info or reward_info[k] != base_info.get(k)
+            }
+            info = {
+                k: f"{v:.4f}" if isinstance(v, float) else v for k, v in info.items()
             }
             print(f"{info=}\n")
 
         return reward, reward_info
 
     def reset_model(self):
-        self._goal, _ = self._goal_sampler(self.np_random)
+        self._goal_scheduler.new_goal(
+            success=self._successful, add_random_noise=self._goal_add_random_noise
+        )
         return self.BASE_ENV.reset_model(self)
 
-    def set_target_goal(self, goal=None):
-        if goal is None:
-            goal, _ = self._goal_sampler(self.np_random)
-        self._goal = goal
+    def set_target_goal(self, goal: Union[np.ndarray, None] = None):
+        self._goal_scheduler.reset(goal)

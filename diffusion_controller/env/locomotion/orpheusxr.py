@@ -1,6 +1,8 @@
 import os
 import numpy as np
 import xml.etree.ElementTree as ET
+from numpy.random._generator import Generator as Generator
+from numpy.typing import NDArray
 from scipy.spatial.transform import Rotation as R
 from typing import Union, Tuple
 
@@ -20,6 +22,19 @@ def xml_timestep(file_path) -> Union[float, None]:
     return None
 
 
+# NOTE: We are using an internal velocity regulator to convert input angular velocity to torque defined by the motor xml element.
+# We're overriding the action space sample method to generate wider unbounded Normal distribution samples of angular velocity
+# instead of bounded Uniform samples of torque that would be inferred from the xml.
+class OrpheusActionBox(spaces.Box):
+    def __init__(self, box: spaces.Box):
+        super().__init__(box.low, box.high, box.shape, box.dtype)  # type: ignore
+
+    def sample(self, mask: None = None):
+        return self.np_random.normal(loc=0.0, scale=4.0, size=self.shape).astype(
+            self.dtype
+        )
+
+
 class OrpheusEnv(mujoco_env.MujocoEnv, utils.EzPickle):
     """
     ## Description
@@ -27,7 +42,7 @@ class OrpheusEnv(mujoco_env.MujocoEnv, utils.EzPickle):
     Basic orpheus locomotion environment.
 
     ## Action Space
-    The action space is a `Box(-1, 1, (4,), float32)`. An action represents the velocities required at the wheel hinge joints.
+    The action space is a `Box(-Inf, Inf, (4,), float32)`. An action represents the velocities required at the wheel hinge joints.
 
     | Num | Action                                          | Control Min | Control Max | Name (in corresponding XML file)            | Joint | Unit                     |
     | --- | ----------------------------------------------- | ----------- | ----------- | ------------------------------------------- | ----- | ------------------------ |
@@ -186,9 +201,9 @@ class OrpheusEnv(mujoco_env.MujocoEnv, utils.EzPickle):
         # TODO(env-random-init): implement random initialization and decide which parameters should be randomized
         # friction, solimpedance, ...
         # DeprecationWarning: Conversion of an array with ndim > 0 to a scalar is deprecated, and will error in future. Ensure you extract a single element from your array before performing this operation. (Deprecated NumPy 1.25.)
-        field = np.zeros((int(self.model.hfield_nrow), int(self.model.hfield_ncol)))
-        field[200][210] = 0.1
-        self.model.hfield_data = field.flat[:]
+        # field = np.zeros((int(self.model.hfield_nrow), int(self.model.hfield_ncol)))
+        # field[200][210] = 0.1
+        # self.model.hfield_data = field.flat[:]
 
         # NOTE: Always exclude Z-coordinate of base.
         self._qpos_exclude_idx = 2
@@ -206,6 +221,8 @@ class OrpheusEnv(mujoco_env.MujocoEnv, utils.EzPickle):
             # "qacc": self.data.qacc.flat[: self._qacc_end_idx].size,
             "cacc": self.data.cacc[1][-self._qacc_end_idx :].size,
         }
+
+        self.action_space = OrpheusActionBox(self.action_space)  # type: ignore
 
     @property
     def healthy_reward(self) -> float:
@@ -452,6 +469,10 @@ class OrpheusEnv(mujoco_env.MujocoEnv, utils.EzPickle):
         return velocity
 
 
+def goal(np_random):
+    return (np.array([1.0, 0.5]), [True, False, False, False, False, True])
+
+
 class OrpheusLocomotionEnv(goal_reaching_env.GoalReachingEnv, OrpheusEnv):  # type: ignore
     """Orpheus locomotion rewarded for goal-reaching."""
 
@@ -465,7 +486,7 @@ class OrpheusLocomotionEnv(goal_reaching_env.GoalReachingEnv, OrpheusEnv):  # ty
         velocity_controller_ki: float = 0.1,
         healthy_reward_weight: float = 1.0,
         forward_reward_weight: float = 0.0,
-        ctrl_cost_weight: float = 0.5,
+        ctrl_cost_weight: float = 5e-3,
         contact_cost_weight: float = 5e-4,
         interaction_cost_weight: float = 5e-4,
         healthy_angle_range: Tuple[float, float] = (-0.785, 0.785),
@@ -480,13 +501,18 @@ class OrpheusLocomotionEnv(goal_reaching_env.GoalReachingEnv, OrpheusEnv):  # ty
         include_cfrc_ext_in_const: bool = True,
         include_cfrc_int_in_cost: bool = True,
         goal_sampler=goal_reaching_env.differential_goal_sampler,
-        success_reward_weight: float = 10.0,
+        # goal_sampler=goal,
+        close_reward_weight: float = 10.0,
+        success_reward_weight: float = 100.0,
         goal_cost_weight: float = 1.0,
-        step_cost_weight: float = 1e-3,
-        goal_norm_limit: float = 0.15,
-        steps_until_success: int = 3,
+        step_cost_weight: float = 5e-3,
+        goal_norm_close_limit: float = 0.2,
+        goal_norm_success_limit: float = 0.15,
+        steps_until_success: int = 5,
+        goal_random_noise_scale: float = 0.1,
+        goal_add_random_noise: bool = True,
         sparse_reward: bool = False,
-        continuing_task: bool = False,
+        continuing_task: bool = True,
         **kwargs,
     ):
         OrpheusEnv.__init__(
@@ -516,11 +542,15 @@ class OrpheusLocomotionEnv(goal_reaching_env.GoalReachingEnv, OrpheusEnv):  # ty
         goal_reaching_env.GoalReachingEnv.__init__(
             self,
             goal_sampler,
+            close_reward_weight=close_reward_weight,
             success_reward_weight=success_reward_weight,
             goal_cost_weight=goal_cost_weight,
             step_cost_weight=step_cost_weight,
-            goal_norm_limit=goal_norm_limit,
+            goal_norm_close_limit=goal_norm_close_limit,
+            goal_norm_success_limit=goal_norm_success_limit,
             steps_until_success=steps_until_success,
+            goal_random_noise_scale=goal_random_noise_scale,
+            goal_add_random_noise=goal_add_random_noise,
             sparse_reward=sparse_reward,
             continuing_task=continuing_task,
         )
