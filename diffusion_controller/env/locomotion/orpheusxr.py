@@ -27,7 +27,7 @@ def xml_timestep(file_path) -> Union[float, None]:
 # instead of bounded Uniform samples of torque that would be inferred from the xml.
 class OrpheusActionBox(spaces.Box):
     def __init__(self, box: spaces.Box):
-        super().__init__(box.low, box.high, box.shape, box.dtype)  # type: ignore
+        super().__init__(-np.inf, np.inf, box.shape, box.dtype)  # type: ignore
 
     def sample(self, mask: None = None):
         return self.np_random.normal(loc=0.0, scale=4.0, size=self.shape).astype(
@@ -109,6 +109,7 @@ class OrpheusEnv(mujoco_env.MujocoEnv, utils.EzPickle):
         velocity_controller_ki: float = 0.1,
         healthy_reward_weight: float = 1.0,
         forward_reward_weight: float = 1.0,
+        unhealthy_cost_weight: float = 0.0,
         ctrl_cost_weight: float = 0.5,
         contact_cost_weight: float = 5e-4,
         interaction_cost_weight: float = 5e-4,
@@ -133,6 +134,7 @@ class OrpheusEnv(mujoco_env.MujocoEnv, utils.EzPickle):
             velocity_controller_ki,
             healthy_reward_weight,
             forward_reward_weight,
+            unhealthy_cost_weight,
             ctrl_cost_weight,
             contact_cost_weight,
             interaction_cost_weight,
@@ -160,6 +162,7 @@ class OrpheusEnv(mujoco_env.MujocoEnv, utils.EzPickle):
 
         self._healthy_reward_weight = healthy_reward_weight
         self._forward_reward_weight = forward_reward_weight
+        self._unhealthy_cost_weight = unhealthy_cost_weight
         self._ctrl_cost_weight = ctrl_cost_weight
         self._contact_cost_weight = contact_cost_weight
         self._interaction_cost_weight = interaction_cost_weight
@@ -226,7 +229,11 @@ class OrpheusEnv(mujoco_env.MujocoEnv, utils.EzPickle):
 
     @property
     def healthy_reward(self) -> float:
-        return float(self.is_healthy) * self._healthy_reward_weight
+        return (
+            self._healthy_reward_weight
+            if self.is_healthy
+            else -self._unhealthy_cost_weight
+        )
 
     @property
     def control_cost(self) -> float:
@@ -344,7 +351,7 @@ class OrpheusEnv(mujoco_env.MujocoEnv, utils.EzPickle):
 
         # self.print_mujoco_data()
 
-        if int(os.getenv("DEBUG", "0")) >= 1:
+        if int(os.getenv("DEBUG", "0")) == 1:
             print(f"positions:      {[f'{p:.9f}' for p in position]}")
             print(f"velocities:     {[f'{v:.9f}' for v in velocity]}")
             print(f"torques:        {[f'{t:.9f}' for t in torque]}")
@@ -378,7 +385,7 @@ class OrpheusEnv(mujoco_env.MujocoEnv, utils.EzPickle):
             "reward_total": reward,
         }
 
-        if int(os.getenv("DEBUG", "0")) >= 2:
+        if int(os.getenv("DEBUG", "0")) == 2:
             info = {
                 k: f"{v:.4f}" if isinstance(v, float) else v
                 for k, v in reward_info.items()
@@ -484,8 +491,9 @@ class OrpheusLocomotionEnv(goal_reaching_env.GoalReachingEnv, OrpheusEnv):  # ty
         frame_skip: int = 5,
         velocity_controller_kp: float = 0.5,
         velocity_controller_ki: float = 0.1,
-        healthy_reward_weight: float = 1.0,
+        healthy_reward_weight: float = 0.5,
         forward_reward_weight: float = 0.0,
+        unhealthy_cost_weight: float = 0.5,
         ctrl_cost_weight: float = 5e-3,
         contact_cost_weight: float = 5e-4,
         interaction_cost_weight: float = 5e-4,
@@ -504,15 +512,15 @@ class OrpheusLocomotionEnv(goal_reaching_env.GoalReachingEnv, OrpheusEnv):  # ty
         # goal_sampler=goal,
         close_reward_weight: float = 10.0,
         success_reward_weight: float = 100.0,
-        goal_cost_weight: float = 1.0,
-        step_cost_weight: float = 5e-3,
+        goal_cost_weight: float = 0.1,
+        step_cost_weight: float = 0.3,
         goal_norm_close_limit: float = 0.2,
         goal_norm_success_limit: float = 0.15,
         steps_until_success: int = 5,
-        goal_random_noise_scale: float = 0.1,
+        goal_random_noise_scale: float = 0.01,
         goal_add_random_noise: bool = True,
         sparse_reward: bool = False,
-        continuing_task: bool = True,
+        continuing_task: bool = False,
         **kwargs,
     ):
         OrpheusEnv.__init__(
@@ -523,6 +531,7 @@ class OrpheusLocomotionEnv(goal_reaching_env.GoalReachingEnv, OrpheusEnv):  # ty
             velocity_controller_ki=velocity_controller_ki,
             healthy_reward_weight=healthy_reward_weight,
             forward_reward_weight=forward_reward_weight,
+            unhealthy_cost_weight=unhealthy_cost_weight,
             ctrl_cost_weight=ctrl_cost_weight,
             contact_cost_weight=contact_cost_weight,
             interaction_cost_weight=interaction_cost_weight,

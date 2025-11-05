@@ -32,6 +32,7 @@ def play(cfg: DictConfig):
 
     logger.info(f"Creating {cfg.num_envs} '{cfg.env.name}' environments.")
     dt = gym.make(cfg.env.name).unwrapped.dt
+    # NOTE: Vector env will automatically call reset() on terminated or truncated to each single underlying env.
     env = EnvWrapper(
         gym.make_vec(
             cfg.env.name,
@@ -45,7 +46,8 @@ def play(cfg: DictConfig):
         gym.make_vec(
             cfg.env.name,
             num_envs=cfg.eval_num_envs,
-            # render_mode="rgb_array" if cfg.num_envs > rendering_limit else "human",
+            goal_sampler=goal,
+            render_mode="rgb_array" if cfg.eval_num_envs > rendering_limit else "human",
         ),
         dt=dt,
     )
@@ -64,44 +66,48 @@ def play(cfg: DictConfig):
     # agent.eval()
     # logger.info(sum([p.numel() for p in agent.parameters()]) / 1e3, 'K parameters')
 
-    while True:
-        actor = agent.actor
-        normalizer = agent.obs_rms
-        obs = env.reset()
-        display_env.reset()
-        all_done = torch.zeros(cfg.num_envs, device=obs.device)
+    actor = agent.actor
+    normalizer = agent.obs_rms
+    obs = env.reset()
+    display_env.reset()
 
-        i = 0
-        while not torch.all(all_done) and (i < env.max_episode_length):
-            if cfg.algo.obs_norm:
-                obs = normalizer.normalize(obs)
-                action = actor(obs)
-            else:
-                obs = add_embedding(
-                    obs, torch.zeros(cfg.algo.embedding_dim, device=obs.device)
-                )
-                action = actor(obs).detach()
-            obs, _, dones, _ = env.step(action)
-            # display_env.step(
-            #     action[
-            #         rng.integers(
-            #             low=0, high=cfg.num_envs - 1, size=display_envs, dtype=np.uint8
-            #         ).tolist(),
-            #         :,
-            #     ]
-            # )
-            all_done = torch.logical_or(dones, all_done)
-            # print(f"{obs.shape=}")
-            # print(f"{action.shape=}")
-            i += 1
+    all_done = torch.zeros(cfg.num_envs, device=obs.device)
+    i = 0
+
+    while True:
+        if cfg.algo.obs_norm:
+            obs = normalizer.normalize(obs)
+            action = actor(obs)
+        else:
+            obs = add_embedding(
+                obs, torch.zeros(cfg.algo.embedding_dim, device=obs.device)
+            )
+            action = actor(obs).detach()
+        obs, _, dones, _ = env.step(action)
+        # display_env.step(torch.tensor(env.env.action_space.sample()))
+        # display_env.step(
+        #     action[
+        #         rng.integers(
+        #             low=0, high=cfg.num_envs - 1, size=display_envs, dtype=np.uint8
+        #         ).tolist(),
+        #         :,
+        #     ]
+        # )
+        all_done = torch.logical_or(dones, all_done)
+        # print(f"{obs.shape=}")
+        # print(f"{action.shape=}")
+        i += 1
+        if env.dt is not None:
+            time.sleep(env.dt)
+
+        if torch.all(all_done) or (i >= env.max_episode_length):
             if i >= env.max_episode_length:
                 logger.error(
                     "max episode length reached before all environments finished"
                 )
-            if env.dt is not None:
-                time.sleep(env.dt)
-
-        input("Continue ...")
+            all_done = torch.zeros_like(all_done)
+            i = 0
+            input("Continue ...")
 
 
 if __name__ == "__main__":

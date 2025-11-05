@@ -23,7 +23,7 @@ exp:
   mode_embedding: False
 
 noise:
-  type: 'mixed' # ['fixed', 'mixed']
+  type: 'mixed' # ['fixed', 'mixed'] #TODO: mixed will create different variances for each env - check if this has any negative effects when we use randomized env parameters
   decay: null  #  "exp" and "linear"
   exp_decay_rate: 0.99
   lin_decay_iters: 10000

@@ -20,7 +20,11 @@ for task in ["Locomotion"]:
         register(
             id=env_id,
             entry_point=f"diffusion_controller.env.locomotion.orpheusxr:Orpheus{task}Env",
-            kwargs={"sparse_reward": reward_type == "sparse", "random_init": False},
+            kwargs={
+                "sparse_reward": reward_type == "sparse",
+                "random_init": False,
+                "goal_add_random_noise": False,
+            },
             max_episode_steps=1000,
         )
 

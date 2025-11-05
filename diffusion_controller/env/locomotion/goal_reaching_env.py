@@ -26,6 +26,11 @@ def omnidirectional_goal_sampler(np_random) -> Tuple[np.ndarray, List[bool]]:
     )
 
 
+# TODO: Should we always schedule a new random goal immediately when a task is successful or set some minimum number of learning epochs before moving on to a new goal?
+# TODO: Should we wait until the same goal is in all vector env elements and only then sample a new one or keep sampling new goals independently in each one?
+#   - what effect will this have if we end up training on a batch of envs with different goals?
+
+
 class GoalScheduler:
     def __init__(
         self, np_random, goal_sampler, random_noise_scale: float = 0.1
@@ -78,10 +83,10 @@ class GoalReachingEnv(object):
         goal_norm_close_limit: float = 0.2,
         goal_norm_success_limit: float = 0.15,
         steps_until_success: int = 5,
-        goal_random_noise_scale: float = 0.1,
+        goal_random_noise_scale: float = 0.01,
         goal_add_random_noise: bool = True,
         sparse_reward: bool = False,
-        continuing_task: bool = True,
+        continuing_task: bool = False,
     ):
         assert self.BASE_ENV is not None, "Must be specified by child class."
 
@@ -153,14 +158,14 @@ class GoalReachingEnv(object):
             self._unsuccess_steps = 0
             self._success_steps = 0
             reward = self._success_reward_weight
-            info = {"is_goal_success": True, "reward_goal": reward, "reward_step": 0}
+            info = {"success": True, "reward_goal": reward, "reward_step": 0}
         elif cost <= self._norm_success_limit:
             self._success_steps += 1
             reward = self._success_reward_weight
-            info = {"is_goal_success": False, "reward_goal": reward, "reward_step": 0}
+            info = {"success": False, "reward_goal": reward, "reward_step": 0}
         elif cost <= self._norm_close_limit:
             reward = self._close_reward_weight
-            info = {"is_goal_success": False, "reward_goal": reward, "reward_step": 0}
+            info = {"success": False, "reward_goal": reward, "reward_step": 0}
         else:
             self._success_steps = 0
             self._unsuccess_steps += 1
@@ -170,7 +175,7 @@ class GoalReachingEnv(object):
             goal_cost = cost * self._goal_cost_weight
             reward = -goal_cost - step_cost
             info = {
-                "is_goal_success": False,
+                "success": False,
                 "reward_goal": -goal_cost,
                 "reward_step": -step_cost,
             }
@@ -183,10 +188,10 @@ class GoalReachingEnv(object):
             <= self._norm_success_limit
         ):
             reward = self._success_reward_weight
-            info = {"is_goal_success": True, "reward_goal": reward}
+            info = {"success": True, "reward_goal": reward}
         else:
             reward = 0.0
-            info = {"is_goal_success": False, "reward_goal": reward}
+            info = {"success": False, "reward_goal": reward}
 
         return reward, info
 
@@ -195,11 +200,14 @@ class GoalReachingEnv(object):
             self.BASE_ENV.step(self, action)
         )
 
+        if base_terminated:
+            info["success"] = False
+
         terminated = False
-        self._successful = info["is_goal_success"]
+        self._successful = info["success"]
         if self._successful:
             if self._continuing_task:
-                self._goal_scheduler.new_goal(success=self._successful)
+                self._goal_scheduler.new_goal(success=True)
             else:
                 terminated = True
 
@@ -217,7 +225,7 @@ class GoalReachingEnv(object):
         # TODO(goal-direction): use a simple element diff or tune more for lin/ang velocity, or just pass the goal explicitly?
         goal_direction = self._goal_scheduler.goal - self.achieved_goal
 
-        if int(os.getenv("DEBUG", "0")) >= 1:
+        if int(os.getenv("DEBUG", "0")) == 1:
             print(f"goal direction: {[f'{gd:.9f}' for gd in goal_direction]}")
             print(f"goal achieved:  {[f'{v:.9f}' for v in self.achieved_goal]}")
             print(f"goal desired:   {[f'{g:.9f}' for g in self._goal_scheduler.goal]}")
@@ -242,7 +250,7 @@ class GoalReachingEnv(object):
         reward_info.update(base_info)
         reward_info["reward_total"] = reward
 
-        if int(os.getenv("DEBUG", "0")) >= 2:
+        if int(os.getenv("DEBUG", "0")) == 2:
             info = {
                 k: reward_info[k]
                 for k in reward_info

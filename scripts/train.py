@@ -31,8 +31,8 @@ from diffusion_controller.utils.model_util import load_model, save_model
     config_name="default",
 )
 def main(cfg: DictConfig):
-    # TODO: check effect of modified params: cluster_threshold, max_step, use_downsampling
-    cfg = preprocess_cfg(cfg)
+    # TODO: check effect of modified params: cluster_threshold, use_downsampling
+    # cfg = preprocess_cfg(cfg)
     set_random_seed(cfg.seed)
     # capture_keyboard_interrupt()
     Path("models").mkdir(parents=True, exist_ok=True)
@@ -48,11 +48,28 @@ def main(cfg: DictConfig):
 
     logger.info(f"Creating {cfg.num_envs} '{cfg.env.name}' environments.")
     goal_mask = gym.make(cfg.env.name).unwrapped.goal_mask
+    # NOTE: Vector env will automatically call reset() on terminated or truncated to each single underlying env.
     env = EnvWrapper(
-        gym.make_vec(cfg.env.name, num_envs=cfg.num_envs), goal_mask=goal_mask
+        gym.make_vec(
+            cfg.env.name,
+            sparse_reward=cfg.env.reward_type == "sparse",
+            random_init=cfg.env.random_init,
+            goal_add_random_noise=cfg.env.goal_add_random_noise,
+            num_envs=cfg.num_envs,
+        ),
+        goal_mask=goal_mask,
+        device=cfg.device,
     )
     eval_env = EnvWrapper(
-        gym.make_vec(cfg.env.name, continuing_task=False, num_envs=cfg.eval_num_envs)
+        gym.make_vec(
+            cfg.env.name,
+            sparse_reward=cfg.env.reward_type == "sparse",
+            random_init=cfg.env.random_init,
+            goal_add_random_noise=cfg.env.goal_add_random_noise,
+            continuing_task=False,
+            num_envs=cfg.eval_num_envs,
+        ),
+        device=cfg.device,
     )
 
     algo_name = cfg.algo.name
@@ -97,8 +114,7 @@ def main(cfg: DictConfig):
                 num_envs, dtype=torch.float32, device=cfg.device
             )
             obs = eval_env.reset()
-            # TODO: check if this doesn't actually continue sampling new rewards and steps
-            # after an envronment has already finished with a successful goal
+            # TODO: check how the trackers accumulate rewards - for each env independently or actually loose some data by shifting the buffers?
             for _ in range(max_step):  # run an episode
                 if cfg.algo.obs_norm:
                     action = actor(normalizer.normalize(obs))
@@ -171,6 +187,7 @@ def main(cfg: DictConfig):
             }
             logger.info(f"{eval_info}")
 
+        # TODO: experiment with different horizon lengths
         steps = agent.explore_env(
             env, cfg.algo.horizon_len, random=False, total_steps=global_steps
         )
@@ -179,6 +196,7 @@ def main(cfg: DictConfig):
 
         if iter_t % cfg.log_freq == 0:
             log_info["global_steps"] = global_steps
+            log_info["total_time"] = time.time() - start_time
             log_info = {
                 k: v.item() if hasattr(v, "item") else v for k, v in log_info.items()
             }
