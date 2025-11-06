@@ -7,7 +7,7 @@
   </custom>
   <default>
     <joint limited="false" armature="1" damping="1" />
-    <geom contype="1" conaffinity="0" condim="6" friction="1 0.005 0.001" margin="0" solref="0.02 1" solimp="0.2 0.95 0.01 0.5 2" rgba="0.8 0.6 0.4 1" density="2700.0" />
+    <geom contype="1" conaffinity="0" condim="6" friction="1 0.005 0.0001" margin="0" solref="0.02 1" solimp="0.2 0.95 0.01 0.5 2" rgba="0.8 0.6 0.4 1" density="2700.0" />
   </default>
   <asset>
     <texture type="skybox" builtin="gradient" width="100" height="100" rgb1="1 1 1" rgb2="0 0 0" />
@@ -65,10 +65,10 @@
     </body>
   </worldbody>
   <actuator>
-    <motor joint="front_left_wheel_joint" ctrlrange="-1 1" ctrllimited="true" gear="34" />
-    <motor joint="front_right_wheel_joint" ctrlrange="-1 1" ctrllimited="true" gear="34" />
-    <motor joint="rear_left_wheel_joint" ctrlrange="-1 1" ctrllimited="true" gear="34" />
-    <motor joint="rear_right_wheel_joint" ctrlrange="-1 1" ctrllimited="true" gear="34" />
+    <motor joint="front_left_wheel_joint" ctrlrange="-1 1" ctrllimited="true" gear="205" />
+    <motor joint="front_right_wheel_joint" ctrlrange="-1 1" ctrllimited="true" gear="205" />
+    <motor joint="rear_left_wheel_joint" ctrlrange="-1 1" ctrllimited="true" gear="205" />
+    <motor joint="rear_right_wheel_joint" ctrlrange="-1 1" ctrllimited="true" gear="205" />
     <!-- <velocity joint="front_left_wheel_joint" kv="10" />
     <velocity joint="front_right_wheel_joint" kv="10" />
     <velocity joint="rear_left_wheel_joint" kv="10" />

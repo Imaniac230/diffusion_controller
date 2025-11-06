@@ -25,9 +25,9 @@ def play(cfg: DictConfig):
     # rng = np.random.default_rng()
 
     def goal(np_random=None):
-        return (np.array([1.0, 0.0]), [True, False, False, False, False, True])
+        return (np.array([1.0, 0.5]), [True, False, False, False, False, True])
 
-    cfg = preprocess_cfg(cfg)
+    # cfg = preprocess_cfg(cfg)
     set_random_seed(cfg.seed)
 
     logger.info(f"Creating {cfg.num_envs} '{cfg.env.name}' environments.")

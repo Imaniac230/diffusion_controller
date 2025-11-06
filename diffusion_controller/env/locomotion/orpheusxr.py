@@ -2,7 +2,6 @@ import os
 import numpy as np
 import xml.etree.ElementTree as ET
 from numpy.random._generator import Generator as Generator
-from numpy.typing import NDArray
 from scipy.spatial.transform import Rotation as R
 from typing import Union, Tuple
 
@@ -22,10 +21,13 @@ def xml_timestep(file_path) -> Union[float, None]:
     return None
 
 
-# NOTE: We are using an internal velocity regulator to convert input angular velocity to torque defined by the motor xml element.
-# We're overriding the action space sample method to generate wider unbounded Normal distribution samples of angular velocity
-# instead of bounded Uniform samples of torque that would be inferred from the xml.
-class OrpheusActionBox(spaces.Box):
+# NOTE: The motor element in the xml expects actions to represent torque values between -1 and 1.
+# We are using an internal velocity regulator to convert input angular velocity to torque defined by the motor xml element.
+# If we're not limiting the velocity values then we override the action space sample method to generate wider unbounded
+# Normal distribution samples of angular velocity instead of bounded Uniform samples of torque that would be inferred from the xml.
+# If we specify a velocity limit then we can utilize the inferred Uniform samples identically.
+# This will be affected if we change the torque limits in the xml.
+class OrpheusUnboundedActionBox(spaces.Box):
     def __init__(self, box: spaces.Box):
         super().__init__(-np.inf, np.inf, box.shape, box.dtype)  # type: ignore
 
@@ -42,14 +44,16 @@ class OrpheusEnv(mujoco_env.MujocoEnv, utils.EzPickle):
     Basic orpheus locomotion environment.
 
     ## Action Space
-    The action space is a `Box(-Inf, Inf, (4,), float32)`. An action represents the velocities required at the wheel hinge joints.
+    An action represents the velocities required at the wheel hinge joints.
+    If `velocity_limit=False` is used, then the action space is a `Box(-Inf, Inf, (4,), float32)` with unbounded velocity limits,
+    otherwise the action space is a `Box(-1, 1, (4,), float32)` with velocity scaled by the motor actuator gear.
 
     | Num | Action                                          | Control Min | Control Max | Name (in corresponding XML file)            | Joint | Unit                     |
     | --- | ----------------------------------------------- | ----------- | ----------- | ------------------------------------------- | ----- | ------------------------ |
-    | 0   | Angular velocity of the front left wheel rotor  | -Inf        | Inf         | front_left_wheel_joint (front_left_wheel)   | hinge | angular velocity (rad/s) |
-    | 1   | Angular velocity of the front right wheel rotor | -Inf        | Inf         | front_right_wheel_joint (front_right_wheel) | hinge | angular velocity (rad/s) |
-    | 2   | Angular velocity of the rear left wheel rotor   | -Inf        | Inf         | rear_left_wheel_joint (rear_left_wheel)     | hinge | angular velocity (rad/s) |
-    | 3   | Angular velocity of the rear right wheel rotor  | -Inf        | Inf         | rear_right_wheel_joint (rear_right_wheel)   | hinge | angular velocity (rad/s) |
+    | 0   | Angular velocity of the front left wheel rotor  | -(1 or Inf) | (1 or Inf)  | front_left_wheel_joint (front_left_wheel)   | hinge | angular velocity (rad/s) |
+    | 1   | Angular velocity of the front right wheel rotor | -(1 or Inf) | (1 or Inf)  | front_right_wheel_joint (front_right_wheel) | hinge | angular velocity (rad/s) |
+    | 2   | Angular velocity of the rear left wheel rotor   | -(1 or Inf) | (1 or Inf)  | rear_left_wheel_joint (rear_left_wheel)     | hinge | angular velocity (rad/s) |
+    | 3   | Angular velocity of the rear right wheel rotor  | -(1 or Inf) | (1 or Inf)  | rear_right_wheel_joint (rear_right_wheel)   | hinge | angular velocity (rad/s) |
 
     ## Observation Space
     If `exclude_current_position_from_observation=False` is used, then the observation Space is a `Box(-Inf, Inf, (18+2,), float64)`,
@@ -105,8 +109,9 @@ class OrpheusEnv(mujoco_env.MujocoEnv, utils.EzPickle):
         self,
         xml_path: str = DEFAULT_XML_PATH,
         frame_skip: int = 5,
-        velocity_controller_kp: float = 0.5,
-        velocity_controller_ki: float = 0.1,
+        velocity_controller_kp: float = 0.1,
+        velocity_controller_ki: float = 0.01,
+        velocity_controller_kd: float = 0.001,
         healthy_reward_weight: float = 1.0,
         forward_reward_weight: float = 1.0,
         unhealthy_cost_weight: float = 0.0,
@@ -118,6 +123,7 @@ class OrpheusEnv(mujoco_env.MujocoEnv, utils.EzPickle):
         contact_force_range: Tuple[float, float] = (-1.0, 1.0),
         interaction_force_range: Tuple[float, float] = (-1.0, 1.0),
         reset_noise_scale: float = 0.1,
+        velocity_limit: bool = True,
         non_zero_reset: bool = False,
         random_init: bool = False,
         exclude_current_position_from_observation: bool = True,
@@ -143,6 +149,7 @@ class OrpheusEnv(mujoco_env.MujocoEnv, utils.EzPickle):
             contact_force_range,
             interaction_force_range,
             reset_noise_scale,
+            velocity_limit,
             non_zero_reset,
             random_init,
             exclude_current_position_from_observation,
@@ -158,7 +165,7 @@ class OrpheusEnv(mujoco_env.MujocoEnv, utils.EzPickle):
 
         self._velocity_controller_kp = velocity_controller_kp
         self._velocity_controller_ki = velocity_controller_ki
-        self._velocity_controller_esum = 0
+        self._velocity_controller_kd = velocity_controller_kd
 
         self._healthy_reward_weight = healthy_reward_weight
         self._forward_reward_weight = forward_reward_weight
@@ -225,7 +232,17 @@ class OrpheusEnv(mujoco_env.MujocoEnv, utils.EzPickle):
             "cacc": self.data.cacc[1][-self._qacc_end_idx :].size,
         }
 
-        self.action_space = OrpheusActionBox(self.action_space)  # type: ignore
+        self._velocity_controller_esum = np.zeros(self.action_space.shape)
+        self._velocity_controller_elast = np.zeros(self.action_space.shape)
+        self._velocity_limit: Union[np.ndarray, None] = (
+            self.model.actuator_gear[:, 0] - 5 if velocity_limit else None
+        )
+        # self._velocity_controller_esum_saturation = (
+        #     self._velocity_limit if self._velocity_limit is not None else np.inf
+        # )
+        self._velocity_controller_esum_saturation = np.inf
+        if self._velocity_limit is None:
+            self.action_space = OrpheusUnboundedActionBox(self.action_space)  # type: ignore
 
     @property
     def healthy_reward(self) -> float:
@@ -303,11 +320,23 @@ class OrpheusEnv(mujoco_env.MujocoEnv, utils.EzPickle):
         return T
 
     def velocity_controller(self, action):
+        if self._velocity_limit is not None:
+            action = np.clip(action, -1.0, 1.0) * self._velocity_limit
+
         e = self.data.qvel.flat.copy()[-4:] - action
-        self._velocity_controller_esum += e
-        return (
-            -self._velocity_controller_kp * e
-            - self._velocity_controller_ki * self._velocity_controller_esum
+
+        self._velocity_controller_esum = np.clip(
+            self._velocity_controller_esum + e,
+            -self._velocity_controller_esum_saturation,
+            self._velocity_controller_esum_saturation,
+        )
+        diff = (self._velocity_controller_elast - e) / (self.dt + 1e-6)
+        self._velocity_controller_elast = e
+
+        return -(
+            (self._velocity_controller_kp * e)
+            + (self._velocity_controller_ki * self._velocity_controller_esum)
+            + (self._velocity_controller_kd * diff)
         )
 
     def step(self, action):  # type: ignore
@@ -489,8 +518,9 @@ class OrpheusLocomotionEnv(goal_reaching_env.GoalReachingEnv, OrpheusEnv):  # ty
         self,
         xml_path: str = BASE_ENV.DEFAULT_XML_PATH,
         frame_skip: int = 5,
-        velocity_controller_kp: float = 0.5,
-        velocity_controller_ki: float = 0.1,
+        velocity_controller_kp: float = 0.1,
+        velocity_controller_ki: float = 0.01,
+        velocity_controller_kd: float = 0.001,
         healthy_reward_weight: float = 0.5,
         forward_reward_weight: float = 0.0,
         unhealthy_cost_weight: float = 0.5,
@@ -502,6 +532,7 @@ class OrpheusLocomotionEnv(goal_reaching_env.GoalReachingEnv, OrpheusEnv):  # ty
         contact_force_range: Tuple[float, float] = (-1.0, 1.0),
         interaction_force_range: Tuple[float, float] = (-1.0, 1.0),
         reset_noise_scale: float = 0.1,
+        velocity_limit: bool = True,
         non_zero_reset: bool = False,
         random_init: bool = False,
         exclude_current_position_from_observation: bool = True,
@@ -529,6 +560,7 @@ class OrpheusLocomotionEnv(goal_reaching_env.GoalReachingEnv, OrpheusEnv):  # ty
             frame_skip=frame_skip,
             velocity_controller_kp=velocity_controller_kp,
             velocity_controller_ki=velocity_controller_ki,
+            velocity_controller_kd=velocity_controller_kd,
             healthy_reward_weight=healthy_reward_weight,
             forward_reward_weight=forward_reward_weight,
             unhealthy_cost_weight=unhealthy_cost_weight,
@@ -540,6 +572,7 @@ class OrpheusLocomotionEnv(goal_reaching_env.GoalReachingEnv, OrpheusEnv):  # ty
             contact_force_range=contact_force_range,
             interaction_force_range=interaction_force_range,
             reset_noise_scale=reset_noise_scale,
+            velocity_limit=velocity_limit,
             non_zero_reset=non_zero_reset,
             random_init=random_init,
             exclude_current_position_from_observation=exclude_current_position_from_observation,
