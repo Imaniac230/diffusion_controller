@@ -8,7 +8,7 @@ register(
     id="Orpheus-v0",
     entry_point="diffusion_controller.env.locomotion.orpheusxr:OrpheusEnv",
     kwargs={"random_init": False},
-    max_episode_steps=1000,
+    max_episode_steps=100,
 )
 ENV_IDS.append("Orpheus-v0")
 
@@ -22,10 +22,11 @@ for task in ["Locomotion"]:
             entry_point=f"diffusion_controller.env.locomotion.orpheusxr:Orpheus{task}Env",
             kwargs={
                 "sparse_reward": reward_type == "sparse",
+                "velocity_limit": True,
                 "random_init": False,
                 "goal_add_random_noise": False,
             },
-            max_episode_steps=1000,
+            max_episode_steps=100,
         )
 
         ENV_IDS.append(env_id)

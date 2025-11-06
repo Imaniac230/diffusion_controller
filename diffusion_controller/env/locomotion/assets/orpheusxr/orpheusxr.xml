@@ -2,9 +2,6 @@
   <compiler inertiafromgeom="true" angle="radian" meshdir="assets/" coordinate="local" />
   <option timestep="0.01" integrator="RK4" />
   <!-- <option timestep="0.01" integrator="implicitfast" /> -->
-  <custom>
-    <numeric name="init_qpos" data="0.0 0.0 0.19 1.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0" />
-  </custom>
   <default>
     <joint limited="false" armature="1" damping="1" />
     <geom contype="1" conaffinity="0" condim="6" friction="1 0.005 0.0001" margin="0" solref="0.02 1" solimp="0.2 0.95 0.01 0.5 2" rgba="0.8 0.6 0.4 1" density="2700.0" />

@@ -424,8 +424,8 @@ class OrpheusEnv(mujoco_env.MujocoEnv, utils.EzPickle):
         return reward, reward_info
 
     def reset_model(self):
-        qpos = self.init_qpos
-        qvel = self.init_qvel
+        qpos = self.init_qpos.copy()
+        qvel = self.init_qvel.copy()
         if self._random_init:
             qpos += self.np_random.uniform(
                 low=-self._reset_noise_scale,
@@ -524,14 +524,14 @@ class OrpheusLocomotionEnv(goal_reaching_env.GoalReachingEnv, OrpheusEnv):  # ty
         healthy_reward_weight: float = 0.5,
         forward_reward_weight: float = 0.0,
         unhealthy_cost_weight: float = 0.5,
-        ctrl_cost_weight: float = 5e-3,
-        contact_cost_weight: float = 5e-4,
-        interaction_cost_weight: float = 5e-4,
+        ctrl_cost_weight: float = 0.5,
+        contact_cost_weight: float = 5e-3,
+        interaction_cost_weight: float = 5e-3,
         healthy_angle_range: Tuple[float, float] = (-0.785, 0.785),
         ctrl_torque_range: Tuple[float, float] = (-1.0, 1.0),
         contact_force_range: Tuple[float, float] = (-1.0, 1.0),
         interaction_force_range: Tuple[float, float] = (-1.0, 1.0),
-        reset_noise_scale: float = 0.1,
+        reset_noise_scale: float = 0.01,
         velocity_limit: bool = True,
         non_zero_reset: bool = False,
         random_init: bool = False,
