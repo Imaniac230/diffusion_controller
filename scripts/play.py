@@ -31,7 +31,7 @@ def play(cfg: DictConfig):
     set_random_seed(cfg.seed)
 
     logger.info(f"Creating {cfg.num_envs} '{cfg.env.name}' environments.")
-    dt = gym.make(cfg.env.name).unwrapped.dt
+    single_env = gym.make(cfg.env.name)
     # NOTE: Vector env will automatically call reset() on terminated or truncated to each single underlying env.
     env = EnvWrapper(
         gym.make_vec(
@@ -40,7 +40,6 @@ def play(cfg: DictConfig):
             goal_sampler=goal,
             render_mode="rgb_array" if cfg.num_envs > rendering_limit else "human",
         ),
-        dt=dt,
     )
     display_env = EnvWrapper(
         gym.make_vec(
@@ -49,7 +48,6 @@ def play(cfg: DictConfig):
             goal_sampler=goal,
             render_mode="rgb_array" if cfg.eval_num_envs > rendering_limit else "human",
         ),
-        dt=dt,
     )
 
     algo_name = cfg.algo.name
@@ -97,8 +95,7 @@ def play(cfg: DictConfig):
         # print(f"{obs.shape=}")
         # print(f"{action.shape=}")
         i += 1
-        if env.dt is not None:
-            time.sleep(env.dt)
+        time.sleep(single_env.unwrapped.dt)
 
         if torch.all(all_done) or (i >= env.max_episode_length):
             if i >= env.max_episode_length:

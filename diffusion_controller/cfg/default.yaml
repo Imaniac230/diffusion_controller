@@ -15,13 +15,13 @@ max_step: 6000000
 max_time: 3600 # in seconds
 
 artifact: null
+finetune: False
+
 env:
-  env_kwargs: null
   name: "OrpheusLocomotion-v0"
   reward_type: "dense"
-  random_init: False
-  resolution: None
-  goal_add_random_noise: False
+  random_init: True
+  goal_add_random_noise: True
 
 diffusion:
   diffusion_iter: 5

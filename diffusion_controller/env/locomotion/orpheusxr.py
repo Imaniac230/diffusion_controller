@@ -4,6 +4,7 @@ import xml.etree.ElementTree as ET
 from numpy.random._generator import Generator as Generator
 from scipy.spatial.transform import Rotation as R
 from typing import Union, Tuple
+from dataclasses import dataclass
 
 from gymnasium import utils, spaces
 from gymnasium.envs.mujoco import mujoco_env
@@ -378,14 +379,15 @@ class OrpheusEnv(mujoco_env.MujocoEnv, utils.EzPickle):
         acceleration = self.data.cacc.copy()[1][-self._qacc_end_idx :]
         acceleration = self.base_transform[0:3, 0:3].T @ acceleration
 
-        # self.print_mujoco_data()
-
         if int(os.getenv("DEBUG", "0")) == 1:
             print(f"positions:      {[f'{p:.9f}' for p in position]}")
             print(f"velocities:     {[f'{v:.9f}' for v in velocity]}")
             print(f"torques:        {[f'{t:.9f}' for t in torque]}")
             print(f"accelerations:  {[f'{a:.9f}' for a in acceleration]}")
             print()
+
+        if int(os.getenv("DEBUG", "0")) == 3:
+            self.print_mujoco_data()
 
         return np.concatenate([position, velocity, torque, acceleration])
 
@@ -445,44 +447,105 @@ class OrpheusEnv(mujoco_env.MujocoEnv, utils.EzPickle):
         return self._get_obs()
 
     def print_mujoco_data(self):
+        # https://github.com/google-deepmind/mujoco/blob/85e9cff0c11cda8d962e13bffe127e088a9b3010/include/mujoco/mjdata.h#L480
+        # https://github.com/google-deepmind/mujoco/blob/85e9cff0c11cda8d962e13bffe127e088a9b3010/include/mujoco/mjmodel.h
+
+        # global properties
+        # potential, kinetic energy
         print(f"{self.data.energy=}")
 
+        # main inputs and outputs of the computation
+        # state
+        # position                                         (nq x 1)
         print(f"{self.data.qpos=}")
+        # velocity                                         (nv x 1)
         print(f"{self.data.qvel=}")
+        # actuator activation                              (na x 1)
         print(f"{self.data.act=}")
 
+        # control
+        # actuator activation                              (na x 1)
         print(f"{self.data.ctrl=}")
+        # applied generalized force                        (nv x 1)
         print(f"{self.data.qfrc_applied=}")
+        # applied Cartesian force/torque                   (nbody x 6)
         print(f"{self.data.xfrc_applied=}")
 
+        # dynamics
+        # acceleration                                     (nv x 1)
         print(f"{self.data.qacc=}")
+        # time-derivative of actuator activation           (na x 1)
         print(f"{self.data.act_dot=}")
 
+        # POSITION dependent
+        # computed by mj_fwdPosition/mj_kinematics
+        # Cartesian position of body frame                 (nbody x 3)
         print(f"{self.data.xpos=}")
+        # Cartesian orientation of body frame              (nbody x 4)
         print(f"{self.data.xquat=}")
 
+        # computed by mj_fwdPosition/mj_transmission
+        # actuator lengths                                 (nu x 1)
         print(f"{self.data.actuator_length=}")
+        # actuator moments                                 (nJmom x 1)
         print(f"{self.data.actuator_moment=}")
 
+        # computed by mj_fwdPosition/mj_makeM
+        # com-based composite inertia and mass             (nbody x 10)
         print(f"{self.data.crb=}")
 
+        # POSITION, VELOCITY dependent
+        # computed by mj_fwdVelocity
+        # actuator velocities                              (nu x 1)
         print(f"{self.data.actuator_velocity=}")
 
+        # computed by mj_fwdVelocity/mj_comVel
+        # com-based velocity (rot:lin)                     (nbody x 6)
         print(f"{self.data.cvel=}")
 
+        # computed by mj_fwdVelocity/mj_rne (without acceleration)
+        # C(qpos,qvel)                                     (nv x 1)
         print(f"{self.data.qfrc_bias=}")
 
+        # computed by mj_fwdVelocity/mj_passive
+        # total passive force                              (nv x 1)
         print(f"{self.data.qfrc_passive=}")
 
+        # POSITION, VELOCITY, CONTROL/ACCELERATION dependent
+        # computed by mj_fwdActuation
+        # actuator force in actuation space                (nu x 1)
         print(f"{self.data.actuator_force=}")
+        # actuator force                                   (nv x 1)
         print(f"{self.data.qfrc_actuator=}")
 
+        # computed by mj_fwdAcceleration
+        # net unconstrained force                          (nv x 1)
         print(f"{self.data.qfrc_smooth=}")
+        # unconstrained acceleration                       (nv x 1)
         print(f"{self.data.qacc_smooth=}")
 
+        # computed by mj_fwdConstraint/mj_inverse
+        # constraint force                                 (nv x 1)
+        print(f"{self.data.qfrc_constraint}")
+
+        # computed by mj_inverse
+        # net external force; should equal:
+        # qfrc_applied + J'*xfrc_applied + qfrc_actuator   (nv x 1)
+        print(f"{self.data.qfrc_inverse}")
+
+        # computed by mj_sensorAcc/mj_rnePostConstraint if needed; rotation:translation format
+        # com-based acceleration                           (nbody x 6)
         print(f"{self.data.cacc=}")
+        # com-based interaction force with parent          (nbody x 6)
         print(f"{self.data.cfrc_int=}")
+        # com-based external force on body                 (nbody x 6)
         print(f"{self.data.cfrc_ext=}")
+
+        # computed by mj_makeConstraint
+        # frictionloss (friction)                          (nefc x 1)
+        print(f"{self.data.efc_frictionloss=}")
+
+        print()
 
     def viewer_setup(self):
         self.viewer.cam.distance = self.model.stat.extent * 1.5
@@ -505,8 +568,40 @@ class OrpheusEnv(mujoco_env.MujocoEnv, utils.EzPickle):
         return velocity
 
 
-def goal(np_random):
-    return (np.array([1.0, 0.5]), [True, False, False, False, False, True])
+@dataclass
+class OrpheusLocomotionConfig:
+    velocity_controller_kp: float = 0
+    velocity_controller_ki: float = 0
+    velocity_controller_kd: float = 0
+    healthy_reward_weight: float = 0
+    forward_reward_weight: float = 0
+    unhealthy_cost_weight: float = 0
+    ctrl_cost_weight: float = 0
+    contact_cost_weight: float = 0
+    interaction_cost_weight: float = 0
+    healthy_angle_range: Tuple[float, float] = (0, 0)
+    ctrl_torque_range: Tuple[float, float] = (0, 0)
+    contact_force_range: Tuple[float, float] = (0, 0)
+    interaction_force_range: Tuple[float, float] = (0, 0)
+    reset_noise_scale: float = 0
+    velocity_limit: bool = False
+    non_zero_reset: bool = False
+    random_init: bool = False
+    exclude_current_position_from_observation: bool = False
+    exclude_current_velocity_from_observation: bool = False
+    include_cfrc_ext_in_const: bool = False
+    include_cfrc_int_in_cost: bool = False
+    close_reward_weight: float = 0
+    success_reward_weight: float = 0
+    goal_cost_weight: float = 0
+    step_cost_weight: float = 0
+    goal_norm_close_limit: float = 0
+    goal_norm_success_limit: float = 0
+    steps_until_success: int = 0
+    goal_random_noise_scale: float = 0
+    goal_add_random_noise: bool = False
+    sparse_reward: bool = False
+    continuing_task: bool = False
 
 
 class OrpheusLocomotionEnv(goal_reaching_env.GoalReachingEnv, OrpheusEnv):  # type: ignore
@@ -540,9 +635,8 @@ class OrpheusLocomotionEnv(goal_reaching_env.GoalReachingEnv, OrpheusEnv):  # ty
         include_cfrc_ext_in_const: bool = True,
         include_cfrc_int_in_cost: bool = True,
         goal_sampler=goal_reaching_env.differential_goal_sampler,
-        # goal_sampler=goal,
-        close_reward_weight: float = 10.0,
-        success_reward_weight: float = 100.0,
+        close_reward_weight: float = 1.0,
+        success_reward_weight: float = 10.0,
         goal_cost_weight: float = 0.1,
         step_cost_weight: float = 0.3,
         goal_norm_close_limit: float = 0.2,
@@ -584,6 +678,41 @@ class OrpheusLocomotionEnv(goal_reaching_env.GoalReachingEnv, OrpheusEnv):  # ty
         goal_reaching_env.GoalReachingEnv.__init__(
             self,
             goal_sampler,
+            close_reward_weight=close_reward_weight,
+            success_reward_weight=success_reward_weight,
+            goal_cost_weight=goal_cost_weight,
+            step_cost_weight=step_cost_weight,
+            goal_norm_close_limit=goal_norm_close_limit,
+            goal_norm_success_limit=goal_norm_success_limit,
+            steps_until_success=steps_until_success,
+            goal_random_noise_scale=goal_random_noise_scale,
+            goal_add_random_noise=goal_add_random_noise,
+            sparse_reward=sparse_reward,
+            continuing_task=continuing_task,
+        )
+
+        self.cfg = OrpheusLocomotionConfig(
+            velocity_controller_kp=velocity_controller_kp,
+            velocity_controller_ki=velocity_controller_ki,
+            velocity_controller_kd=velocity_controller_kd,
+            healthy_reward_weight=healthy_reward_weight,
+            forward_reward_weight=forward_reward_weight,
+            unhealthy_cost_weight=unhealthy_cost_weight,
+            ctrl_cost_weight=ctrl_cost_weight,
+            contact_cost_weight=contact_cost_weight,
+            interaction_cost_weight=interaction_cost_weight,
+            healthy_angle_range=healthy_angle_range,
+            ctrl_torque_range=ctrl_torque_range,
+            contact_force_range=contact_force_range,
+            interaction_force_range=interaction_force_range,
+            reset_noise_scale=reset_noise_scale,
+            velocity_limit=velocity_limit,
+            non_zero_reset=non_zero_reset,
+            random_init=random_init,
+            exclude_current_position_from_observation=exclude_current_position_from_observation,
+            exclude_current_velocity_from_observation=exclude_current_velocity_from_observation,
+            include_cfrc_ext_in_const=include_cfrc_ext_in_const,
+            include_cfrc_int_in_cost=include_cfrc_int_in_cost,
             close_reward_weight=close_reward_weight,
             success_reward_weight=success_reward_weight,
             goal_cost_weight=goal_cost_weight,

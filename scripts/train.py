@@ -3,6 +3,7 @@ import torch
 import json
 import datetime
 import time
+import dataclasses
 import gymnasium as gym
 from itertools import count
 from loguru import logger
@@ -13,7 +14,6 @@ from pathlib import Path
 from ddiffpg.algo import alg_name_to_path
 from ddiffpg.utils.common import (
     load_class_from_path,
-    set_random_seed,
     capture_keyboard_interrupt,
     Tracker,
     preprocess_cfg,
@@ -23,6 +23,7 @@ from ddiffpg.utils.torch_util import add_embedding
 
 import diffusion_controller
 from diffusion_controller.wrappers.env_wrapper import EnvWrapper
+from diffusion_controller.utils.common import set_random_seed
 from diffusion_controller.utils.model_util import load_model, save_model
 
 
@@ -31,15 +32,19 @@ from diffusion_controller.utils.model_util import load_model, save_model
     config_name="default",
 )
 def main(cfg: DictConfig):
+    torch.set_num_threads(torch.get_num_threads())
     # TODO: check effect of modified params: cluster_threshold, use_downsampling
     # cfg = preprocess_cfg(cfg)
-    set_random_seed(cfg.seed)
+    # TODO: finish proper checkpointing with all necessary states and buffers,
+    # verify that continuing from a checkpoint produces the exact same results as a continuous training run of the same total length (if not finetuning)
+    set_random_seed(cfg)
     # capture_keyboard_interrupt()
     Path("models").mkdir(parents=True, exist_ok=True)
     Path("images").mkdir(parents=True, exist_ok=True)
     Path("stats").mkdir(parents=True, exist_ok=True)
     stats_file: str = "stats/stats.jsonl"
     time_file: str = "stats/time.txt"
+    env_file: str = "stats/environment.json"
     start_time = time.time()
     with open(stats_file, "w") as f:
         f.write("")
@@ -47,7 +52,12 @@ def main(cfg: DictConfig):
         f.write(f"train start: {datetime.datetime.now():%Y-%m-%d %H:%M:%S}\n")
 
     logger.info(f"Creating {cfg.num_envs} '{cfg.env.name}' environments.")
-    goal_mask = gym.make(cfg.env.name).unwrapped.goal_mask
+    single_env = gym.make(
+        cfg.env.name,
+        sparse_reward=cfg.env.reward_type == "sparse",
+        random_init=cfg.env.random_init,
+        goal_add_random_noise=cfg.env.goal_add_random_noise,
+    )
     # NOTE: Vector env will automatically call reset() on terminated or truncated to each single underlying env.
     env = EnvWrapper(
         gym.make_vec(
@@ -57,7 +67,6 @@ def main(cfg: DictConfig):
             goal_add_random_noise=cfg.env.goal_add_random_noise,
             num_envs=cfg.num_envs,
         ),
-        goal_mask=goal_mask,
         device=cfg.device,
     )
     eval_env = EnvWrapper(
@@ -71,6 +80,9 @@ def main(cfg: DictConfig):
         ),
         device=cfg.device,
     )
+
+    with open(env_file, "w") as f:
+        json.dump(dataclasses.asdict(single_env.unwrapped.cfg), f, indent=2)
 
     algo_name = cfg.algo.name
     if "Agent" not in algo_name:
@@ -158,7 +170,7 @@ def main(cfg: DictConfig):
                     ret_max=f"{ret_mean}",
                     embedding=agent.diffusion_buffer.embeddings,
                     coverage=None,
-                    goal_mask=env.goal_mask,
+                    goal_mask=single_env.unwrapped.goal_mask,
                 )
                 if (ret_mean - checkpoint_target) > 5:
                     save_model(
@@ -169,7 +181,7 @@ def main(cfg: DictConfig):
                         ret_max=f"{ret_mean}",
                         embedding=agent.diffusion_buffer.embeddings,
                         coverage=None,
-                        goal_mask=env.goal_mask,
+                        goal_mask=single_env.unwrapped.goal_mask,
                     )
                     checkpoint_target = ret_mean
 
