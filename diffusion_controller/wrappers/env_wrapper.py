@@ -9,6 +9,7 @@ class EnvWrapper:
             self.env.observation_space["observation"].shape[1]
         )
         self.action_space = np.zeros(self.env.action_space.shape[1])
+        self.successful_goals = np.zeros(self.env.num_envs)
         self.max_episode_length = env.spec.max_episode_steps
         self.device = torch.device(device)
 
@@ -28,6 +29,8 @@ class EnvWrapper:
             else torch.zeros(terminated.shape).to(self.device)
         )
         info_ret = {"time_outs": timeouts, "success": successes}
+        if "successful_goals" in infos:
+            self.successful_goals = infos["successful_goals"]
         return (
             self.cast(next_observations["observation"], dtype=torch.float32),
             self.cast(rewards),

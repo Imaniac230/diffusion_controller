@@ -186,9 +186,13 @@ def main(cfg: DictConfig):
                     checkpoint_target = ret_mean
 
             eval_info = {
-                "eval/return": ret_mean.item(),
-                "eval/episode_length": step_mean.item(),
+                "eval/return": ret_mean,
+                "eval/episode_length": step_mean,
+                "eval/successful_goals": eval_env.successful_goals.mean(),
                 "global_steps": global_steps,
+            }
+            eval_info = {
+                k: v.item() if hasattr(v, "item") else v for k, v in eval_info.items()
             }
             with open(stats_file, "a") as f:
                 json.dump(eval_info, f)
@@ -207,6 +211,7 @@ def main(cfg: DictConfig):
         log_info = agent.update_net()
 
         if iter_t % cfg.log_freq == 0:
+            log_info["train/successful_goals"] = env.successful_goals.mean()
             log_info["global_steps"] = global_steps
             log_info["total_time"] = time.time() - start_time
             log_info = {

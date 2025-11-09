@@ -39,6 +39,7 @@ class GoalScheduler:
 
         self._goal_sampler = goal_sampler
         self._random_noise_scale = random_noise_scale
+        self._successful_goals: int = 0
 
         # NOTE: Initialize with a random goal from the given sampler
         self._goal, self._goal_mask = self._goal_sampler(self.np_random)
@@ -51,8 +52,13 @@ class GoalScheduler:
     def goal_mask(self) -> Tuple[bool]:
         return self._goal_mask
 
+    @property
+    def successful_goals(self) -> int:
+        return self._successful_goals
+
     def new_goal(self, success: bool, add_random_noise: bool = True):
         if success:
+            self._successful_goals += 1
             self.reset()
         elif add_random_noise:
             self._goal += self.np_random.uniform(
@@ -157,15 +163,30 @@ class GoalReachingEnv(object):
         ):
             self._unsuccess_steps = 0
             self._success_steps = 0
-            reward = self._success_reward_weight
-            info = {"success": True, "reward_goal": reward, "reward_step": 0}
+            reward = self._success_reward_weight * (1.0 - cost)
+            info = {
+                "success": True,
+                "successful_goals": self._goal_scheduler.successful_goals + 1,
+                "reward_goal": reward,
+                "reward_step": 0,
+            }
         elif cost <= self._norm_success_limit:
             self._success_steps += 1
-            reward = self._success_reward_weight
-            info = {"success": False, "reward_goal": reward, "reward_step": 0}
+            reward = self._success_reward_weight * (1.0 - cost)
+            info = {
+                "success": False,
+                "successful_goals": self._goal_scheduler.successful_goals,
+                "reward_goal": reward,
+                "reward_step": 0,
+            }
         elif cost <= self._norm_close_limit:
-            reward = self._close_reward_weight
-            info = {"success": False, "reward_goal": reward, "reward_step": 0}
+            reward = self._close_reward_weight * (1.0 - cost)
+            info = {
+                "success": False,
+                "successful_goals": self._goal_scheduler.successful_goals,
+                "reward_goal": reward,
+                "reward_step": 0,
+            }
         else:
             self._success_steps = 0
             self._unsuccess_steps += 1
@@ -176,6 +197,7 @@ class GoalReachingEnv(object):
             reward = -goal_cost - step_cost
             info = {
                 "success": False,
+                "successful_goals": self._goal_scheduler.successful_goals,
                 "reward_goal": -goal_cost,
                 "reward_step": -step_cost,
             }
@@ -188,10 +210,18 @@ class GoalReachingEnv(object):
             <= self._norm_success_limit
         ):
             reward = self._success_reward_weight
-            info = {"success": True, "reward_goal": reward}
+            info = {
+                "success": True,
+                "successful_goals": self._goal_scheduler.successful_goals + 1,
+                "reward_goal": reward,
+            }
         else:
             reward = 0.0
-            info = {"success": False, "reward_goal": reward}
+            info = {
+                "success": False,
+                "successful_goals": self._goal_scheduler.successful_goals,
+                "reward_goal": reward,
+            }
 
         return reward, info
 
