@@ -27,15 +27,48 @@ def xml_timestep(file_path) -> Union[float, None]:
 # If we're not limiting the velocity values then we override the action space sample method to generate wider unbounded
 # Normal distribution samples of angular velocity instead of bounded Uniform samples of torque that would be inferred from the xml.
 # If we specify a velocity limit then we can utilize the inferred Uniform samples identically.
-# This will be affected if we change the torque limits in the xml.
+# WARNING: This will be affected if we change the torque limits in the xml.
+# NOTE: We are also using the override to enable sample injection of kinematically constrained action values.
 class OrpheusUnboundedActionBox(spaces.Box):
-    def __init__(self, box: spaces.Box):
+    def __init__(self, box: spaces.Box, sample_injection_percent: float = 0.0):
         super().__init__(-np.inf, np.inf, box.shape, box.dtype)  # type: ignore
+        self._sample_injection_percent = sample_injection_percent
+        self._inject_samples = bool(self._sample_injection_percent)
 
     def sample(self, mask: None = None):
-        return self.np_random.normal(loc=0.0, scale=4.0, size=self.shape).astype(
+        sample = self.np_random.normal(loc=0.0, scale=4.0, size=self.shape).astype(
             self.dtype
         )
+        if self._inject_samples and self.np_random.choice(
+            [True, False],
+            p=[self._sample_injection_percent, 1 - self._sample_injection_percent],
+        ):
+            # NOTE: Injected samples will always have left side and right side values in the same orientation.
+            # WARNING: This strongly depends on the ordering of motor elements in the xml and will be affected by changes.
+            injected_sample = np.ones_like(sample) * sample[0]
+            injected_sample[[1, 3]] *= np.sign(sample[1])
+            return injected_sample
+        return sample
+
+
+class OrpheusActionBox(spaces.Box):
+    def __init__(self, box: spaces.Box, sample_injection_percent: float = 0.0):
+        super().__init__(box.low, box.high, box.shape, box.dtype)  # type: ignore
+        self._sample_injection_percent = sample_injection_percent
+        self._inject_samples = bool(self._sample_injection_percent)
+
+    def sample(self, mask: None = None):
+        sample = super().sample()
+        if self._inject_samples and self.np_random.choice(
+            [True, False],
+            p=[self._sample_injection_percent, 1 - self._sample_injection_percent],
+        ):
+            # NOTE: Injected samples will always have left side and right side values in the same orientation.
+            # WARNING: This strongly depends on the ordering of motor elements in the xml and will be affected by changes.
+            injected_sample = np.ones_like(sample) * sample[0]
+            injected_sample[[1, 3]] *= np.sign(sample[1])
+            return injected_sample
+        return sample
 
 
 class OrpheusEnv(mujoco_env.MujocoEnv, utils.EzPickle):
@@ -115,7 +148,10 @@ class OrpheusEnv(mujoco_env.MujocoEnv, utils.EzPickle):
         velocity_controller_kd: float = 0.001,
         healthy_reward_weight: float = 1.0,
         forward_reward_weight: float = 1.0,
+        acc_reward_weight: float = 3.0,
+        acc_step_reward_weight: float = 3.0,
         unhealthy_cost_weight: float = 0.0,
+        acc_cost_weight: float = 0.0,
         ctrl_cost_weight: float = 0.5,
         contact_cost_weight: float = 5e-4,
         interaction_cost_weight: float = 5e-4,
@@ -124,6 +160,7 @@ class OrpheusEnv(mujoco_env.MujocoEnv, utils.EzPickle):
         contact_force_range: Tuple[float, float] = (-1.0, 1.0),
         interaction_force_range: Tuple[float, float] = (-1.0, 1.0),
         reset_noise_scale: float = 0.1,
+        constrained_action_sample_percent: float = 0.2,
         velocity_limit: bool = True,
         non_zero_reset: bool = False,
         random_init: bool = False,
@@ -141,7 +178,10 @@ class OrpheusEnv(mujoco_env.MujocoEnv, utils.EzPickle):
             velocity_controller_ki,
             healthy_reward_weight,
             forward_reward_weight,
+            acc_reward_weight,
+            acc_step_reward_weight,
             unhealthy_cost_weight,
+            acc_cost_weight,
             ctrl_cost_weight,
             contact_cost_weight,
             interaction_cost_weight,
@@ -150,6 +190,7 @@ class OrpheusEnv(mujoco_env.MujocoEnv, utils.EzPickle):
             contact_force_range,
             interaction_force_range,
             reset_noise_scale,
+            constrained_action_sample_percent,
             velocity_limit,
             non_zero_reset,
             random_init,
@@ -170,7 +211,10 @@ class OrpheusEnv(mujoco_env.MujocoEnv, utils.EzPickle):
 
         self._healthy_reward_weight = healthy_reward_weight
         self._forward_reward_weight = forward_reward_weight
+        self._acc_reward_weight = acc_reward_weight
+        self._acc_step_reward_weight = acc_step_reward_weight
         self._unhealthy_cost_weight = unhealthy_cost_weight
+        self._acc_cost_weight = acc_cost_weight
         self._ctrl_cost_weight = ctrl_cost_weight
         self._contact_cost_weight = contact_cost_weight
         self._interaction_cost_weight = interaction_cost_weight
@@ -180,6 +224,7 @@ class OrpheusEnv(mujoco_env.MujocoEnv, utils.EzPickle):
         self._contact_force_range = contact_force_range
         self._interaction_force_range = interaction_force_range
         self._reset_noise_scale = reset_noise_scale
+        self._constrained_action_sample_percent = constrained_action_sample_percent
 
         self._non_zero_reset = non_zero_reset
         self._random_init = random_init
@@ -243,7 +288,24 @@ class OrpheusEnv(mujoco_env.MujocoEnv, utils.EzPickle):
         # )
         self._velocity_controller_esum_saturation = np.inf
         if self._velocity_limit is None:
-            self.action_space = OrpheusUnboundedActionBox(self.action_space)  # type: ignore
+            self.action_space = OrpheusUnboundedActionBox(
+                self.action_space,  # type: ignore
+                self._constrained_action_sample_percent,
+            )
+        else:
+            self.action_space = OrpheusActionBox(
+                self.action_space,  # type: ignore
+                self._constrained_action_sample_percent,
+            )
+
+    @property
+    def acceleration_reward(self) -> float:
+        return np.clip(
+            4 * self._acc_step_reward_weight
+            - np.log(np.square(self.data.qacc.flat.copy()[-4:])).sum(),
+            -self._acc_cost_weight,
+            self._acc_reward_weight,
+        )
 
     @property
     def healthy_reward(self) -> float:
@@ -394,7 +456,8 @@ class OrpheusEnv(mujoco_env.MujocoEnv, utils.EzPickle):
     def _get_rew(self, x_velocity: float):
         forward_reward = x_velocity * self._forward_reward_weight
         healthy_reward = self.healthy_reward
-        rewards = forward_reward + healthy_reward
+        acceleration_reward = self.acceleration_reward
+        rewards = forward_reward + healthy_reward + acceleration_reward
 
         ctrl_cost = self.control_cost
         contact_cost = self.contact_cost
@@ -410,6 +473,7 @@ class OrpheusEnv(mujoco_env.MujocoEnv, utils.EzPickle):
         reward_info = {
             "reward_forward": forward_reward,
             "reward_survive": healthy_reward,
+            "reward_acceleration": acceleration_reward,
             "reward_ctrl": -ctrl_cost,
             "reward_contact": -contact_cost,
             "reward_interaction": -interaction_cost,
@@ -575,7 +639,10 @@ class OrpheusLocomotionConfig:
     velocity_controller_kd: float = 0
     healthy_reward_weight: float = 0
     forward_reward_weight: float = 0
+    acc_reward_weight: float = 0
+    acc_step_reward_weight: float = 0
     unhealthy_cost_weight: float = 0
+    acc_cost_weight: float = 0
     ctrl_cost_weight: float = 0
     contact_cost_weight: float = 0
     interaction_cost_weight: float = 0
@@ -584,6 +651,7 @@ class OrpheusLocomotionConfig:
     contact_force_range: Tuple[float, float] = (0, 0)
     interaction_force_range: Tuple[float, float] = (0, 0)
     reset_noise_scale: float = 0
+    constrained_action_sample_percent: float = 0
     velocity_limit: bool = False
     non_zero_reset: bool = False
     random_init: bool = False
@@ -618,15 +686,19 @@ class OrpheusLocomotionEnv(goal_reaching_env.GoalReachingEnv, OrpheusEnv):  # ty
         velocity_controller_kd: float = 0.001,
         healthy_reward_weight: float = 0.5,
         forward_reward_weight: float = 0.0,
+        acc_reward_weight: float = 4.0,
+        acc_step_reward_weight: float = 4.5,
         unhealthy_cost_weight: float = 10.0,
-        ctrl_cost_weight: float = 0.5,
-        contact_cost_weight: float = 5e-3,
-        interaction_cost_weight: float = 5e-3,
+        acc_cost_weight: float = 0.2,
+        ctrl_cost_weight: float = 0.1,
+        contact_cost_weight: float = 0.0025,
+        interaction_cost_weight: float = 0.0025,
         healthy_angle_range: Tuple[float, float] = (-0.785, 0.785),
         ctrl_torque_range: Tuple[float, float] = (-1.0, 1.0),
         contact_force_range: Tuple[float, float] = (-1.0, 1.0),
         interaction_force_range: Tuple[float, float] = (-1.0, 1.0),
         reset_noise_scale: float = 0.01,
+        constrained_action_sample_percent: float = 0.2,
         velocity_limit: bool = True,
         non_zero_reset: bool = False,
         random_init: bool = False,
@@ -657,7 +729,10 @@ class OrpheusLocomotionEnv(goal_reaching_env.GoalReachingEnv, OrpheusEnv):  # ty
             velocity_controller_kd=velocity_controller_kd,
             healthy_reward_weight=healthy_reward_weight,
             forward_reward_weight=forward_reward_weight,
+            acc_reward_weight=acc_reward_weight,
+            acc_step_reward_weight=acc_step_reward_weight,
             unhealthy_cost_weight=unhealthy_cost_weight,
+            acc_cost_weight=acc_cost_weight,
             ctrl_cost_weight=ctrl_cost_weight,
             contact_cost_weight=contact_cost_weight,
             interaction_cost_weight=interaction_cost_weight,
@@ -666,6 +741,7 @@ class OrpheusLocomotionEnv(goal_reaching_env.GoalReachingEnv, OrpheusEnv):  # ty
             contact_force_range=contact_force_range,
             interaction_force_range=interaction_force_range,
             reset_noise_scale=reset_noise_scale,
+            constrained_action_sample_percent=constrained_action_sample_percent,
             velocity_limit=velocity_limit,
             non_zero_reset=non_zero_reset,
             random_init=random_init,
@@ -697,7 +773,10 @@ class OrpheusLocomotionEnv(goal_reaching_env.GoalReachingEnv, OrpheusEnv):  # ty
             velocity_controller_kd=velocity_controller_kd,
             healthy_reward_weight=healthy_reward_weight,
             forward_reward_weight=forward_reward_weight,
+            acc_reward_weight=acc_reward_weight,
+            acc_step_reward_weight=acc_step_reward_weight,
             unhealthy_cost_weight=unhealthy_cost_weight,
+            acc_cost_weight=acc_cost_weight,
             ctrl_cost_weight=ctrl_cost_weight,
             contact_cost_weight=contact_cost_weight,
             interaction_cost_weight=interaction_cost_weight,
@@ -706,6 +785,7 @@ class OrpheusLocomotionEnv(goal_reaching_env.GoalReachingEnv, OrpheusEnv):  # ty
             contact_force_range=contact_force_range,
             interaction_force_range=interaction_force_range,
             reset_noise_scale=reset_noise_scale,
+            constrained_action_sample_percent=constrained_action_sample_percent,
             velocity_limit=velocity_limit,
             non_zero_reset=non_zero_reset,
             random_init=random_init,
