@@ -90,43 +90,39 @@ class OrpheusEnv(mujoco_env.MujocoEnv, utils.EzPickle):
     | 3   | Angular velocity of the rear right wheel rotor  | -(1 or Inf) | (1 or Inf)  | rear_right_wheel_joint (rear_right_wheel)   | hinge | angular velocity (rad/s) |
 
     ## Observation Space
-    If `exclude_current_position_from_observation=False` is used, then the observation Space is a `Box(-Inf, Inf, (18+2,), float64)`,
+    If `exclude_current_position_from_observation=False` is used, then the observation Space is a `Box(-Inf, Inf, (16+2,), float64)`,
     where the first two elements correspond to `x_position` and `y_position`, respectively and the remaining elements correspond to the description below.
-    If `exclude_current_velocity_from_observation=False` is used, then the observation Space is a `Box(-Inf, Inf, (18+3,), float64)`,
+    If `exclude_current_velocity_from_observation=False` is used, then the observation Space is a `Box(-Inf, Inf, (16+3,), float64)`,
     where the fifth, sixth, and seventh elements correspond to `x_velocity`, `y_velocity` and `z_velocity`, respectively and the remaining elements correspond to the description below.
-    If both options are used, then the observation Space is a `Box(-Inf, Inf, (18+2+3,), float64)`,
+    If both options are used, then the observation Space is a `Box(-Inf, Inf, (16+2+3,), float64)`,
     where the first two elements correspond to `x_position` and `y_position`, respectively,
     the seventh, eighth, and ninth elements correspond to `x_velocity`, `y_velocity` and `z_velocity`, respectively and the remaining elements correspond to the description below.
-    By default, the `x_position`, `y_position`, `x_velocity`, `y_velocity` and `z_velocity` are omitted and the observation Space is a `Box(-Inf, Inf, (18,), float64)`.
+    By default, the `x_position`, `y_position`, `x_velocity`, `y_velocity` and `z_velocity` are omitted and the observation Space is a `Box(-Inf, Inf, (16,), float64)`.
     The `z_position` and angular positions of wheels are always omitted.
 
-    TODO: extract the roll,pitch components explicitly or let the model learn to ignore invalid yaw through rewards?
-
-    | Num        | Observation                               | Min  | Max | Name (in corresponding XML file)            | Joint | Unit                     |
-    | ---------- | ----------------------------------------- | ---- | --- | ------------------------------------------- | ----- | ------------------------ |
-    | 0 excluded | x-coordinate of the base (centre)         | -Inf | Inf | base_link                                   | free  | position (m)             |
-    | 1 excluded | y-coordinate of the base (centre)         | -Inf | Inf | base_link                                   | free  | position (m)             |
-    | 0          | w-orientation of the base (centre)        | -Inf | Inf | base_link                                   | free  | angle (rad)              |
-    | 1          | x-orientation of the base (centre)        | -Inf | Inf | base_link                                   | free  | angle (rad)              |
-    | 2          | y-orientation of the base (centre)        | -Inf | Inf | base_link                                   | free  | angle (rad)              |
-    | 3          | z-orientation of the base (centre)        | -Inf | Inf | base_link                                   | free  | angle (rad)              |
-    | 4 excluded | x-coordinate velocity of the base         | -Inf | Inf | base_link                                   | free  | velocity (m/s)           |
-    | 5 excluded | y-coordinate velocity of the base         | -Inf | Inf | base_link                                   | free  | velocity (m/s)           |
-    | 6 excluded | z-coordinate velocity of the base         | -Inf | Inf | base_link                                   | free  | velocity (m/s)           |
-    | 4          | x-coordinate angular velocity of the base | -Inf | Inf | base_link                                   | free  | angular velocity (rad/s) |
-    | 5          | y-coordinate angular velocity of the base | -Inf | Inf | base_link                                   | free  | angular velocity (rad/s) |
-    | 6          | z-coordinate angular velocity of the base | -Inf | Inf | base_link                                   | free  | angular velocity (rad/s) |
-    | 7          | angular velocity of the front left wheel  | -Inf | Inf | front_left_wheel_joint (front_left_wheel)   | hinge | angular velocity (rad/s) |
-    | 8          | angular velocity of the front right wheel | -Inf | Inf | front_right_wheel_joint (front_right_wheel) | hinge | angular velocity (rad/s) |
-    | 9          | angular velocity of the rear left wheel   | -Inf | Inf | rear_left_wheel_joint (rear_left_wheel)     | hinge | angular velocity (rad/s) |
-    | 10         | angular velocity of the rear right wheel  | -Inf | Inf | rear_right_wheel_joint (rear_right_wheel)   | hinge | angular velocity (rad/s) |
-    | 11         | torque applied by the front left wheel    | -Inf | Inf | front_left_wheel_joint (front_left_wheel)   | hinge | torque (N m)             |
-    | 12         | torque applied by the front right wheel   | -Inf | Inf | front_right_wheel_joint (front_right_wheel) | hinge | torque (N m)             |
-    | 13         | torque applied by the rear left wheel     | -Inf | Inf | rear_left_wheel_joint (rear_left_wheel)     | hinge | torque (N m)             |
-    | 14         | torque applied by the rear right wheel    | -Inf | Inf | rear_right_wheel_joint (rear_right_wheel)   | hinge | torque (N m)             |
-    | 15         | x-coordinate acceleration of the base     | -Inf | Inf | base_link                                   | free  | acceleration (m/^2)             |
-    | 16         | y-coordinate acceleration of the base     | -Inf | Inf | base_link                                   | free  | acceleration (m/^2)             |
-    | 17         | z-coordinate acceleration of the base     | -Inf | Inf | base_link                                   | free  | acceleration (m/^2)             |
+    | Num        | Observation                                   | Min  | Max | Name (in corresponding XML file)            | Joint | Unit                     |
+    | ---------- | --------------------------------------------- | ---- | --- | ------------------------------------------- | ----- | ------------------------ |
+    | 0 excluded | x-coordinate of the base (centre)             | -Inf | Inf | base_link                                   | free  | position (m)             |
+    | 1 excluded | y-coordinate of the base (centre)             | -Inf | Inf | base_link                                   | free  | position (m)             |
+    | 0          | x-coordinate orientation of the base (centre) | -Inf | Inf | base_link                                   | free  | angle (rad)              |
+    | 1          | y-coordinate orientation of the base (centre) | -Inf | Inf | base_link                                   | free  | angle (rad)              |
+    | 2 excluded | x-coordinate velocity of the base             | -Inf | Inf | base_link                                   | free  | velocity (m/s)           |
+    | 3 excluded | y-coordinate velocity of the base             | -Inf | Inf | base_link                                   | free  | velocity (m/s)           |
+    | 4 excluded | z-coordinate velocity of the base             | -Inf | Inf | base_link                                   | free  | velocity (m/s)           |
+    | 2          | x-coordinate angular velocity of the base     | -Inf | Inf | base_link                                   | free  | angular velocity (rad/s) |
+    | 3          | y-coordinate angular velocity of the base     | -Inf | Inf | base_link                                   | free  | angular velocity (rad/s) |
+    | 4          | z-coordinate angular velocity of the base     | -Inf | Inf | base_link                                   | free  | angular velocity (rad/s) |
+    | 5          | angular velocity of the front left wheel      | -Inf | Inf | front_left_wheel_joint (front_left_wheel)   | hinge | angular velocity (rad/s) |
+    | 6          | angular velocity of the front right wheel     | -Inf | Inf | front_right_wheel_joint (front_right_wheel) | hinge | angular velocity (rad/s) |
+    | 7          | angular velocity of the rear left wheel       | -Inf | Inf | rear_left_wheel_joint (rear_left_wheel)     | hinge | angular velocity (rad/s) |
+    | 8          | angular velocity of the rear right wheel      | -Inf | Inf | rear_right_wheel_joint (rear_right_wheel)   | hinge | angular velocity (rad/s) |
+    | 9          | torque applied by the front left wheel        | -Inf | Inf | front_left_wheel_joint (front_left_wheel)   | hinge | torque (N m)             |
+    | 10         | torque applied by the front right wheel       | -Inf | Inf | front_right_wheel_joint (front_right_wheel) | hinge | torque (N m)             |
+    | 11         | torque applied by the rear left wheel         | -Inf | Inf | rear_left_wheel_joint (rear_left_wheel)     | hinge | torque (N m)             |
+    | 12         | torque applied by the rear right wheel        | -Inf | Inf | rear_right_wheel_joint (rear_right_wheel)   | hinge | torque (N m)             |
+    | 13         | x-coordinate acceleration of the base         | -Inf | Inf | base_link                                   | free  | acceleration (m/s^2)     |
+    | 14         | y-coordinate acceleration of the base         | -Inf | Inf | base_link                                   | free  | acceleration (m/s^2)     |
+    | 15         | z-coordinate acceleration of the base         | -Inf | Inf | base_link                                   | free  | acceleration (m/s^2)     |
     """
 
     DEFAULT_XML_PATH = os.path.join(GYM_ASSETS_DIR, "orpheusxr", "orpheusxr.xml")
@@ -237,7 +233,7 @@ class OrpheusEnv(mujoco_env.MujocoEnv, utils.EzPickle):
         self._include_cfrc_ext_in_const = include_cfrc_ext_in_const
         self._include_cfrc_int_in_cost = include_cfrc_int_in_cost
 
-        num_obs = 18
+        num_obs = 16
         if not exclude_current_position_from_observation:
             num_obs += 2
         if not exclude_current_velocity_from_observation:
@@ -261,17 +257,15 @@ class OrpheusEnv(mujoco_env.MujocoEnv, utils.EzPickle):
         # field[200][210] = 0.1
         # self.model.hfield_data = field.flat[:]
 
-        # NOTE: Always exclude Z-coordinate of base.
-        self._qpos_exclude_idx = 2
         self._qpos_start_idx = 0 + (2 * int(exclude_current_position_from_observation))
-        # NOTE: Always exclude angular orientations of wheels.
-        self._qpos_end_idx = -4
+        # NOTE: Always exclude Z-coordinate of base, full quaternion orientation of base, and angular orientations of wheels.
+        self._qpos_end_idx = 2
         self._qvel_start_idx = 0 + (3 * int(exclude_current_velocity_from_observation))
         # NOTE: Always exclude angular accelerations of base and accelerations of wheels.
         self._qacc_end_idx = 3
         self.observation_structure = {
             "qpos": self.data.qpos.flat[self._qpos_start_idx : self._qpos_end_idx].size
-            - 1,
+            + len(self.roll_pitch),
             "qvel": self.data.qvel.flat[self._qvel_start_idx :].size,
             "actuator_force": self.data.actuator_force.size,
             # "qacc": self.data.qacc.flat[: self._qacc_end_idx].size,
@@ -419,9 +413,8 @@ class OrpheusEnv(mujoco_env.MujocoEnv, utils.EzPickle):
         )
 
     def _get_obs(self):
-        position = self.data.qpos.flat.copy()
-        position = np.delete(position, self._qpos_exclude_idx)
-        position = position[self._qpos_start_idx : self._qpos_end_idx]
+        position = self.data.qpos.flat.copy()[self._qpos_start_idx : self._qpos_end_idx]
+        position = np.concatenate([position, self.roll_pitch])
 
         velocity = self.data.qvel.flat.copy()[self._qvel_start_idx :]
         if self._qvel_start_idx == 0:
