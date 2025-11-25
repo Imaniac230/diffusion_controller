@@ -660,9 +660,20 @@ class OrpheusLocomotionConfig:
     goal_norm_success_limit: float = 0
     steps_until_success: int = 0
     goal_random_noise_scale: float = 0
+    curriculum_goals: int = 0
     goal_add_random_noise: bool = False
     sparse_reward: bool = False
     continuing_task: bool = False
+    use_goal_curriculum: bool = False
+    goal_mask: Tuple[bool, bool, bool, bool, bool, bool] = (
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+    )
+    goal_curriculum_schedule: Tuple[float, float, float] = (0, 0, 0)
 
 
 class OrpheusLocomotionEnv(goal_reaching_env.GoalReachingEnv, OrpheusEnv):  # type: ignore
@@ -700,6 +711,7 @@ class OrpheusLocomotionEnv(goal_reaching_env.GoalReachingEnv, OrpheusEnv):  # ty
         include_cfrc_ext_in_const: bool = True,
         include_cfrc_int_in_cost: bool = True,
         goal_sampler=goal_reaching_env.differential_goal_sampler,
+        curriculum_goal_sampler=goal_reaching_env.differential_curriculum_goal_sampler,
         close_reward_weight: float = 2.0,
         success_reward_weight: float = 12.0,
         goal_cost_weight: float = 0.1,
@@ -708,9 +720,11 @@ class OrpheusLocomotionEnv(goal_reaching_env.GoalReachingEnv, OrpheusEnv):  # ty
         goal_norm_success_limit: float = 0.15,
         steps_until_success: int = 5,
         goal_random_noise_scale: float = 0.01,
+        curriculum_goals: int = 60,
         goal_add_random_noise: bool = True,
         sparse_reward: bool = False,
         continuing_task: bool = False,
+        use_goal_curriculum: bool = False,
         **kwargs,
     ):
         OrpheusEnv.__init__(
@@ -747,6 +761,7 @@ class OrpheusLocomotionEnv(goal_reaching_env.GoalReachingEnv, OrpheusEnv):  # ty
         goal_reaching_env.GoalReachingEnv.__init__(
             self,
             goal_sampler,
+            curriculum_goal_sampler,
             close_reward_weight=close_reward_weight,
             success_reward_weight=success_reward_weight,
             goal_cost_weight=goal_cost_weight,
@@ -755,9 +770,11 @@ class OrpheusLocomotionEnv(goal_reaching_env.GoalReachingEnv, OrpheusEnv):  # ty
             goal_norm_success_limit=goal_norm_success_limit,
             steps_until_success=steps_until_success,
             goal_random_noise_scale=goal_random_noise_scale,
+            curriculum_goals=curriculum_goals,
             goal_add_random_noise=goal_add_random_noise,
             sparse_reward=sparse_reward,
             continuing_task=continuing_task,
+            use_goal_curriculum=use_goal_curriculum,
         )
 
         self.cfg = OrpheusLocomotionConfig(
@@ -794,7 +811,11 @@ class OrpheusLocomotionEnv(goal_reaching_env.GoalReachingEnv, OrpheusEnv):  # ty
             goal_norm_success_limit=goal_norm_success_limit,
             steps_until_success=steps_until_success,
             goal_random_noise_scale=goal_random_noise_scale,
+            curriculum_goals=curriculum_goals,
             goal_add_random_noise=goal_add_random_noise,
             sparse_reward=sparse_reward,
             continuing_task=continuing_task,
+            use_goal_curriculum=use_goal_curriculum,
+            goal_mask=tuple(self.goal_mask),  # type: ignore
+            goal_curriculum_schedule=tuple(self.goal_curriculum_schedule),  # type: ignore
         )

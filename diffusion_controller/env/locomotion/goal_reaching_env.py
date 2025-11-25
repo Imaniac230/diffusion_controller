@@ -16,6 +16,14 @@ def differential_goal_sampler(np_random) -> Tuple[np.ndarray, List[bool]]:
     return (np.array([x_velocity, yaw_rate]), [True, False, False, False, False, True])
 
 
+def differential_curriculum_goal_sampler(
+    np_random, std=1.0
+) -> Tuple[np.ndarray, List[bool]]:
+    yaw_rate = np.clip(np_random.normal(loc=0.0, scale=2 * std), -2.0, 2.0)
+    x_velocity = np.clip(np_random.normal(loc=0.0, scale=std), -1.0, 1.0)
+    return (np.array([x_velocity, yaw_rate]), [True, False, False, False, False, True])
+
+
 def omnidirectional_goal_sampler(np_random) -> Tuple[np.ndarray, List[bool]]:
     yaw_rate = np_random.uniform(low=-2.0, high=2.0)
     x_velocity = np_random.uniform(low=-1.0, high=1.0)
@@ -33,32 +41,63 @@ def omnidirectional_goal_sampler(np_random) -> Tuple[np.ndarray, List[bool]]:
 
 class GoalScheduler:
     def __init__(
-        self, np_random, goal_sampler, random_noise_scale: float = 0.1
+        self,
+        np_random,
+        goal_sampler,
+        curriculum_goal_sampler,
+        random_noise_scale: float = 0.1,
+        curriculum_goals: int = 60,
+        use_curriculum: bool = False,
     ) -> None:
         self.np_random = np_random
 
         self._goal_sampler = goal_sampler
+        self._curriculum_goal_sampler = curriculum_goal_sampler
         self._random_noise_scale = random_noise_scale
         self._successful_goals: int = 0
 
+        self._curriculum_schedule: Tuple[float, float, float] = (0.02, 0.2, 0.5)
+        self._curriculum_step: int = curriculum_goals // len(self._curriculum_schedule)
+        self._use_curriculum: bool = use_curriculum and bool(self._curriculum_step)
+        self._curriculum_target: int = self._curriculum_step
+        self._curriculum_idx: int = 0
+
         # NOTE: Initialize with a random goal from the given sampler
-        self._goal, self._goal_mask = self._goal_sampler(self.np_random)
+        if self._use_curriculum:
+            self._goal, self._goal_mask = self._curriculum_goal_sampler(
+                self.np_random, self._curriculum_schedule[self._curriculum_idx]
+            )
+        else:
+            self._goal, self._goal_mask = self._goal_sampler(self.np_random)
 
     @property
     def goal(self) -> np.ndarray:
         return self._goal
 
     @property
-    def goal_mask(self) -> Tuple[bool]:
+    def goal_mask(self) -> List[bool]:
         return self._goal_mask
 
     @property
     def successful_goals(self) -> int:
         return self._successful_goals
 
+    @property
+    def curriculum_schedule(self) -> Tuple[float, float, float]:
+        return self._curriculum_schedule
+
+    def _step_curriculum(self):
+        if self._use_curriculum:
+            if self._successful_goals >= self._curriculum_target:
+                self._curriculum_target += self._curriculum_step
+                self._curriculum_idx += 1
+            if self._curriculum_idx >= len(self._curriculum_schedule):
+                self._use_curriculum = False
+
     def new_goal(self, success: bool, add_random_noise: bool = True):
         if success:
             self._successful_goals += 1
+            self._step_curriculum()
             self.reset()
         elif add_random_noise:
             self._goal += self.np_random.uniform(
@@ -69,7 +108,15 @@ class GoalScheduler:
 
     def reset(self, goal: Union[np.ndarray, None] = None):
         if goal is None:
-            self._goal, _ = self._goal_sampler(self.np_random)
+            if self._use_curriculum:
+                assert self._curriculum_idx < len(self._curriculum_schedule), (
+                    "Curriculum sampling is enabled but index is out of bounds of current schedule."
+                )
+                self._goal, _ = self._curriculum_goal_sampler(
+                    self.np_random, self._curriculum_schedule[self._curriculum_idx]
+                )
+            else:
+                self._goal, _ = self._goal_sampler(self.np_random)
         else:
             self._goal = goal
 
@@ -82,6 +129,7 @@ class GoalReachingEnv(object):
     def __init__(
         self,
         goal_sampler,
+        curriculum_goal_sampler,
         close_reward_weight: float = 10.0,
         success_reward_weight: float = 100.0,
         goal_cost_weight: float = 1.0,
@@ -90,9 +138,11 @@ class GoalReachingEnv(object):
         goal_norm_success_limit: float = 0.15,
         steps_until_success: int = 5,
         goal_random_noise_scale: float = 0.01,
+        curriculum_goals: int = 60,
         goal_add_random_noise: bool = True,
         sparse_reward: bool = False,
         continuing_task: bool = False,
+        use_goal_curriculum: bool = False,
     ):
         assert self.BASE_ENV is not None, "Must be specified by child class."
 
@@ -108,7 +158,12 @@ class GoalReachingEnv(object):
         self._continuing_task = continuing_task
 
         self._goal_scheduler = GoalScheduler(
-            self.np_random, goal_sampler, goal_random_noise_scale
+            self.np_random,
+            goal_sampler,
+            curriculum_goal_sampler,
+            goal_random_noise_scale,
+            curriculum_goals,
+            use_goal_curriculum,
         )
         assert len(self._goal_scheduler.goal.shape) == 1, (
             "Goal must be a one-dimensional array."
@@ -144,7 +199,7 @@ class GoalReachingEnv(object):
         )
 
     @property
-    def achieved_goal(self):
+    def achieved_goal(self) -> np.ndarray:
         return self.velocity[self._goal_scheduler.goal_mask]
 
     @property
@@ -152,8 +207,12 @@ class GoalReachingEnv(object):
         return self._goal_scheduler.goal
 
     @property
-    def goal_mask(self) -> Tuple[bool]:
+    def goal_mask(self) -> List[bool]:
         return self._goal_scheduler.goal_mask
+
+    @property
+    def goal_curriculum_schedule(self) -> List[float]:
+        return list(self._goal_scheduler.curriculum_schedule)
 
     def _get_rew_dense(self):
         cost = float(np.linalg.norm(self.achieved_goal - self._goal_scheduler.goal))

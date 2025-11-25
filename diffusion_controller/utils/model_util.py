@@ -23,7 +23,7 @@ def load_model(model, model_type, cfg):
         logger.warning(f"Invalid model type: '{model_type}'.")
 
 
-def save_model(path, actor, critic, rms, ret_max, embedding, coverage, goal_mask):
+def save_model(path, actor, critic, rms, ret_max, embedding, coverage):
     logger.info(f"Saving checkpoint: '{path}', max return: {ret_max}.")
     checkpoint = {
         "obs_rms": rms,
@@ -31,7 +31,6 @@ def save_model(path, actor, critic, rms, ret_max, embedding, coverage, goal_mask
         "actor": actor,
         "embedding": embedding,
         "coverage": coverage,
-        "goal_mask": goal_mask,
         "ret_max": ret_max,
     }
     torch.save(checkpoint, path)
