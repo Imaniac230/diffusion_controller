@@ -12,11 +12,11 @@ from PIL import Image
 from pathlib import Path
 
 from ddiffpg.algo import alg_name_to_path
+from ddiffpg.replay.simple_replay import ReplayBuffer
 from ddiffpg.utils.common import (
     load_class_from_path,
     capture_keyboard_interrupt,
     Tracker,
-    preprocess_cfg,
 )
 from ddiffpg.utils.plot_util import plot_hierarchy
 from ddiffpg.utils.torch_util import add_embedding
@@ -33,8 +33,9 @@ from diffusion_controller.utils.model_util import load_model, save_model
 )
 def main(cfg: DictConfig):
     torch.set_num_threads(torch.get_num_threads())
-    # TODO: check effect of modified params: cluster_threshold, use_downsampling
-    # cfg = preprocess_cfg(cfg)
+    # torch.set_float32_matmul_precision("high")
+    # torch.autograd.set_detect_anomaly(True)
+
     # TODO: finish proper checkpointing with all necessary states and buffers,
     # verify that continuing from a checkpoint produces the exact same results as a continuous training run of the same total length (if not finetuning)
     set_random_seed(cfg)
@@ -52,8 +53,18 @@ def main(cfg: DictConfig):
         f.write(f"train start: {datetime.datetime.now():%Y-%m-%d %H:%M:%S}\n")
 
     logger.info(f"Creating {cfg.num_envs} '{cfg.env.name}' environments.")
+    from typing import List, Tuple
+    import numpy as np
+
+    def constant_goal_sampler(np_random) -> Tuple[np.ndarray, List[bool]]:
+        return (
+            np.array([0.8, 0.4]),
+            [True, False, False, False, False, True],
+        )
+
     single_env = gym.make(
         cfg.env.name,
+        # goal_sampler=constant_goal_sampler,
         sparse_reward=cfg.env.reward_type == "sparse",
         random_init=cfg.env.random_init,
         goal_add_random_noise=cfg.env.goal_add_random_noise,
@@ -62,22 +73,27 @@ def main(cfg: DictConfig):
     env = EnvWrapper(
         gym.make_vec(
             cfg.env.name,
+            # goal_sampler=constant_goal_sampler,
             sparse_reward=cfg.env.reward_type == "sparse",
             random_init=cfg.env.random_init,
             goal_add_random_noise=cfg.env.goal_add_random_noise,
             num_envs=cfg.num_envs,
         ),
+        observation_history=cfg.observation_history,
         device=cfg.device,
     )
     eval_env = EnvWrapper(
         gym.make_vec(
             cfg.env.name,
+            # goal_sampler=constant_goal_sampler,
             sparse_reward=cfg.env.reward_type == "sparse",
             random_init=cfg.env.random_init,
             goal_add_random_noise=cfg.env.goal_add_random_noise,
             continuing_task=False,
+            use_goal_curriculum=False,
             num_envs=cfg.eval_num_envs,
         ),
+        observation_history=cfg.observation_history,
         device=cfg.device,
     )
 
@@ -90,6 +106,7 @@ def main(cfg: DictConfig):
     logger.info(f"Creating '{algo_name}' agent.")
     agent_class = load_class_from_path(algo_name, alg_name_to_path[algo_name])
     agent = agent_class(env=env, cfg=cfg)
+    # agent = torch.compile(agent)
 
     if cfg.artifact is not None:
         load_model(agent.actor, "actor", cfg)
@@ -100,18 +117,31 @@ def main(cfg: DictConfig):
     global_steps = 0
     agent.reset_agent()
     ret_max = float("-inf")
+    is_off_policy = cfg.algo.name != "PPO"
     checkpoint_target: float = 10.0
 
+    if is_off_policy and cfg.algo.name != "DDiffPG":
+        memory = ReplayBuffer(
+            capacity=int(cfg.algo.memory_size),
+            obs_dim=agent.obs_dim,
+            action_dim=agent.action_dim,
+            device=cfg.device,
+        )
+
     logger.info(f"Exploring randomly for {cfg.algo.warm_up} steps.")
-    steps = agent.explore_env(env, cfg.algo.warm_up, random=True)
-    agent.diffusion_buffer.update_cluster()
-    agent.explore_embedding = agent.diffusion_buffer.embeddings[0]
+    trajectory, steps = agent.explore_env(env, cfg.algo.warm_up, random=True)
+    if is_off_policy and trajectory is not None:
+        memory.add_to_buffer(trajectory)
+    if cfg.algo.name == "DDiffPG":
+        agent.diffusion_buffer.update_cluster()
+        agent.explore_embedding = agent.diffusion_buffer.embeddings[0]
 
     for iter_t in count():
         # evaluation
         if iter_t % cfg.eval_freq == 0:
             # update cluster
-            agent.diffusion_buffer.update_cluster()
+            if cfg.algo.name == "DDiffPG":
+                agent.diffusion_buffer.update_cluster()
 
             num_envs = cfg.eval_num_envs
             max_step = eval_env.max_episode_length
@@ -131,10 +161,11 @@ def main(cfg: DictConfig):
                 if cfg.algo.obs_norm:
                     action = actor(normalizer.normalize(obs))
                 else:
-                    # add random embedding [zeros]
-                    obs = add_embedding(
-                        obs, torch.zeros(cfg.algo.embedding_dim, device=obs.device)
-                    )
+                    if cfg.algo.name == "DDiffPG":
+                        # add random embedding [zeros]
+                        obs = add_embedding(
+                            obs, torch.zeros(cfg.algo.embedding_dim, device=obs.device)
+                        )
                     action = actor(obs).detach()
                 next_obs, reward, done, info = eval_env.step(action)
                 current_returns += reward
@@ -152,25 +183,29 @@ def main(cfg: DictConfig):
                 ret_max = ret_mean
 
             if iter_t % (cfg.eval_freq * 5) == 0:
-                if agent.diffusion_buffer.plot is not None:
-                    traj_list, clusters, Z = agent.diffusion_buffer.plot
-                    if Z is not None:
-                        print("Hierarchy threshold:", 0.7 * max(Z[:, 2]))
-                        hierarchy_img = plot_hierarchy(Z)
-                        Image.fromarray(hierarchy_img).save("images/hierarchy.png")
+                if cfg.algo.name == "DDiffPG":
+                    if agent.diffusion_buffer.plot is not None:
+                        traj_list, clusters, Z = agent.diffusion_buffer.plot
+                        if Z is not None:
+                            print("Hierarchy threshold:", 0.7 * max(Z[:, 2]))
+                            hierarchy_img = plot_hierarchy(Z)
+                            Image.fromarray(hierarchy_img).save("images/hierarchy.png")
 
-                Q_dicts = []
-                for Q in agent.diffusion_buffer.Qs:
-                    Q_dicts.append(Q["Q"].state_dict())
+                    Q_dicts = []
+                    for Q in agent.diffusion_buffer.Qs:
+                        Q_dicts.append(Q["Q"].state_dict())
+                else:
+                    Q_dicts = agent.critic.state_dict()
                 save_model(
                     path="models/model.pth",
                     actor=actor.state_dict(),
                     critic=Q_dicts,
                     rms=normalizer.get_states() if cfg.algo.obs_norm else None,
                     ret_max=f"{ret_mean}",
-                    embedding=agent.diffusion_buffer.embeddings,
+                    embedding=agent.diffusion_buffer.embeddings
+                    if cfg.algo.name == "DDiffPG"
+                    else None,
                     coverage=None,
-                    goal_mask=single_env.unwrapped.goal_mask,
                 )
                 if (ret_mean - checkpoint_target) > 5:
                     save_model(
@@ -179,9 +214,10 @@ def main(cfg: DictConfig):
                         critic=Q_dicts,
                         rms=normalizer.get_states() if cfg.algo.obs_norm else None,
                         ret_max=f"{ret_mean}",
-                        embedding=agent.diffusion_buffer.embeddings,
+                        embedding=agent.diffusion_buffer.embeddings
+                        if cfg.algo.name == "DDiffPG"
+                        else None,
                         coverage=None,
-                        goal_mask=single_env.unwrapped.goal_mask,
                     )
                     checkpoint_target = ret_mean
 
@@ -204,11 +240,24 @@ def main(cfg: DictConfig):
             logger.info(f"{eval_info}")
 
         # TODO: experiment with different horizon lengths
-        steps = agent.explore_env(
-            env, cfg.algo.horizon_len, random=False, total_steps=global_steps
-        )
+        if cfg.algo.name == "DDiffPG":
+            _, steps = agent.explore_env(
+                env, cfg.algo.horizon_len, random=False, total_steps=global_steps
+            )
+        else:
+            trajectory, steps = agent.explore_env(
+                env, cfg.algo.horizon_len, random=False
+            )
         global_steps += steps
-        log_info = agent.update_net()
+
+        if cfg.algo.name == "DDiffPG":
+            log_info = agent.update_net()
+        elif is_off_policy:
+            if trajectory is not None:
+                memory.add_to_buffer(trajectory)
+            log_info = agent.update_net(memory)
+        else:
+            log_info = agent.update_net(trajectory)
 
         if iter_t % cfg.log_freq == 0:
             log_info["train/successful_goals"] = env.successful_goals.mean()
