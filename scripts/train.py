@@ -207,19 +207,26 @@ def main(cfg: DictConfig):
                     else None,
                     coverage=None,
                 )
-                if (ret_mean - checkpoint_target) > 5:
-                    save_model(
-                        path=f"models/model_{int(ret_mean)}.pth",
-                        actor=actor.state_dict(),
-                        critic=Q_dicts,
-                        rms=normalizer.get_states() if cfg.algo.obs_norm else None,
-                        ret_max=f"{ret_mean}",
-                        embedding=agent.diffusion_buffer.embeddings
-                        if cfg.algo.name == "DDiffPG"
-                        else None,
-                        coverage=None,
-                    )
-                    checkpoint_target = ret_mean
+
+            if (ret_mean - checkpoint_target) > 5:
+                if cfg.algo.name == "DDiffPG":
+                    Q_dicts = []
+                    for Q in agent.diffusion_buffer.Qs:
+                        Q_dicts.append(Q["Q"].state_dict())
+                else:
+                    Q_dicts = agent.critic.state_dict()
+                save_model(
+                    path=f"models/model_{int(ret_mean)}.pth",
+                    actor=actor.state_dict(),
+                    critic=Q_dicts,
+                    rms=normalizer.get_states() if cfg.algo.obs_norm else None,
+                    ret_max=f"{ret_mean}",
+                    embedding=agent.diffusion_buffer.embeddings
+                    if cfg.algo.name == "DDiffPG"
+                    else None,
+                    coverage=None,
+                )
+                checkpoint_target = ret_mean
 
             eval_info = {
                 "eval/return": ret_mean,

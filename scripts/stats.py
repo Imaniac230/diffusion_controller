@@ -1,6 +1,18 @@
 import json
 import matplotlib.pyplot as plt
 from loguru import logger
+from omegaconf import OmegaConf
+from pathlib import Path
+
+
+def has_values(data):
+    return (
+        ("train" in data and len(data["train"]) != 0)
+        or ("eval" in data and len(data["eval"]) != 0)
+        or ("actor" in data and len(data["actor"]) != 0)
+        or ("critic" in data and len(data["critic"]) != 0)
+        or ("dynamic" in data and len(data["dynamic"]) != 0)
+    )
 
 
 def visualize(log_file):
@@ -8,6 +20,10 @@ def visualize(log_file):
         data = f.readlines()
     data = [json.loads(line) for line in data]
     # print(f"{data}")
+
+    cfg = OmegaConf.load(
+        Path(log_file).resolve().parent.parent.joinpath(".hydra/config.yaml")
+    )
 
     # extract (step, val) items from data
     returns_xy = {"eval": [], "train": []}
@@ -47,77 +63,104 @@ def visualize(log_file):
 
     fig = plt.figure(figsize=(22, 10))
 
-    # Panel 1: returns: both train and val
-    ax = plt.subplot(411)
-    if len(returns_xy["train"]) != 0:
-        xs, ys = returns_xy["train"]
-        plt.plot(xs, ys, label="train")
-        logger.info(f"Max Average Train Return: {max(ys)}")
-    if len(returns_xy["eval"]) != 0:
-        xs, ys = returns_xy["eval"]
-        plt.plot(xs, ys, label="eval")
-        logger.info(f"Max Average Evaluation Return: {max(ys)}")
-    plt.ylabel("return")
-    plt.legend()
-    plt.title("Average Return From Env Batch")
-    plt.grid(True, which="both", axis="both")
-    plt.minorticks_on()
-    ax.set_xticklabels([])
+    # prepare figure subplots for available data
+    rows = 0
+    if has_values(returns_xy):
+        rows += 1
+    if has_values(losses_xy):
+        rows += 1
+    if has_values(lengths_xy):
+        rows += 1
+    if has_values(goals_xy):
+        rows += 1
+    position = 1
+    ax = None
 
-    # Panel 2: losses: actor, critic, and dynamic
-    ax = plt.subplot(412)
-    if len(losses_xy["actor"]) != 0:
-        xs, ys = losses_xy["actor"]
-        plt.plot(xs, ys, label="actor")
-        logger.info(f"Min Average Actor Loss: {min(ys)}")
-    if len(losses_xy["critic"]) != 0:
-        xs, ys = losses_xy["critic"]
-        plt.plot(xs, ys, label="critic")
-        logger.info(f"Min Average Critic Loss: {min(ys)}")
-    if len(losses_xy["dynamic"]) != 0:
-        xs, ys = losses_xy["dynamic"]
-        plt.plot(xs, ys, label="dynamic")
-        logger.info(f"Min Average Dynamic Loss: {min(ys)}")
-    plt.ylabel("loss")
-    plt.legend()
-    plt.title("Average Loss From Env Batch")
-    plt.grid(True, which="both", axis="both")
-    plt.minorticks_on()
-    ax.set_xticklabels([])
+    if has_values(returns_xy):
+        if ax is not None:
+            ax.set_xticklabels([])
+        # Panel 1: returns: both train and val
+        ax = plt.subplot(rows, 1, position)
+        if len(returns_xy["train"]) != 0:
+            xs, ys = returns_xy["train"]
+            plt.plot(xs, ys, label="train")
+            logger.info(f"Max Average Train Return: {max(ys)}")
+        if len(returns_xy["eval"]) != 0:
+            xs, ys = returns_xy["eval"]
+            plt.plot(xs, ys, label="eval")
+            logger.info(f"Max Average Evaluation Return: {max(ys)}")
+        plt.ylabel("return")
+        plt.legend()
+        plt.title(f"{cfg.algo.name}: Average Return From Env Batch")
+        plt.grid(True, which="both", axis="both")
+        plt.minorticks_on()
+        position += 1
 
-    # Panel 3: episode lengths: both train and val
-    ax = plt.subplot(413)
-    if len(lengths_xy["train"]) != 0:
-        xs, ys = lengths_xy["train"]
-        plt.plot(xs, ys, label="train")
-        logger.info(f"Min Average Train Episode Length: {min(ys)}")
-    if len(lengths_xy["eval"]) != 0:
-        xs, ys = lengths_xy["eval"]
-        plt.plot(xs, ys, label="eval")
-        logger.info(f"Min Average Evaluation Episode Length: {min(ys)}")
-    plt.ylabel("episode length")
-    plt.legend()
-    plt.title("Average Episode Length From Env Batch")
-    plt.grid(True, which="both", axis="both")
-    plt.minorticks_on()
-    ax.set_xticklabels([])
+    if has_values(losses_xy):
+        if ax is not None:
+            ax.set_xticklabels([])
+        # Panel 2: losses: actor, critic, and dynamic
+        ax = plt.subplot(rows, 1, position)
+        if len(losses_xy["actor"]) != 0:
+            xs, ys = losses_xy["actor"]
+            plt.plot(xs, ys, label="actor")
+            logger.info(f"Min Average Actor Loss: {min(ys)}")
+        if len(losses_xy["critic"]) != 0:
+            xs, ys = losses_xy["critic"]
+            plt.plot(xs, ys, label="critic")
+            logger.info(f"Min Average Critic Loss: {min(ys)}")
+        if len(losses_xy["dynamic"]) != 0:
+            xs, ys = losses_xy["dynamic"]
+            plt.plot(xs, ys, label="dynamic")
+            logger.info(f"Min Average Dynamic Loss: {min(ys)}")
+        plt.ylabel("loss")
+        plt.legend()
+        plt.title(f"{cfg.algo.name}: Average Loss From Env Batch")
+        plt.grid(True, which="both", axis="both")
+        plt.minorticks_on()
+        position += 1
 
-    # Panel 4: successfully completed goals: both train and val
-    plt.subplot(414)
-    if len(goals_xy["train"]) != 0:
-        xs, ys = goals_xy["train"]
-        plt.plot(xs, ys, label="train")
-        logger.info(f"Total Average Train Successful Goals: {max(ys)}")
-    if len(goals_xy["eval"]) != 0:
-        xs, ys = goals_xy["eval"]
-        plt.plot(xs, ys, label="eval")
-        logger.info(f"Total Average Evaluation Successful Goals: {max(ys)}")
+    if has_values(lengths_xy):
+        if ax is not None:
+            ax.set_xticklabels([])
+        # Panel 3: episode lengths: both train and val
+        ax = plt.subplot(rows, 1, position)
+        if len(lengths_xy["train"]) != 0:
+            xs, ys = lengths_xy["train"]
+            plt.plot(xs, ys, label="train")
+            logger.info(f"Min Average Train Episode Length: {min(ys)}")
+        if len(lengths_xy["eval"]) != 0:
+            xs, ys = lengths_xy["eval"]
+            plt.plot(xs, ys, label="eval")
+            logger.info(f"Min Average Evaluation Episode Length: {min(ys)}")
+        plt.ylabel("episode length")
+        plt.legend()
+        plt.title(f"{cfg.algo.name}: Average Episode Length From Env Batch")
+        plt.grid(True, which="both", axis="both")
+        plt.minorticks_on()
+        position += 1
+
+    if has_values(goals_xy):
+        if ax is not None:
+            ax.set_xticklabels([])
+        # Panel 4: successfully completed goals: both train and val
+        ax = plt.subplot(rows, 1, position)
+        if len(goals_xy["train"]) != 0:
+            xs, ys = goals_xy["train"]
+            plt.plot(xs, ys, label="train")
+            logger.info(f"Total Average Train Successful Goals: {max(ys)}")
+        if len(goals_xy["eval"]) != 0:
+            xs, ys = goals_xy["eval"]
+            plt.plot(xs, ys, label="eval")
+            logger.info(f"Total Average Evaluation Successful Goals: {max(ys)}")
+        plt.ylabel("successful goals")
+        plt.legend()
+        plt.title(f"{cfg.algo.name}: Average Successful Goals From Env Batch")
+        plt.grid(True, which="both", axis="both")
+        plt.minorticks_on()
+        position += 1
+
     plt.xlabel("steps")
-    plt.ylabel("successful goals")
-    plt.legend()
-    plt.title("Average Successful Goals From Env Batch")
-    plt.grid(True, which="both", axis="both")
-    plt.minorticks_on()
 
     # save the figure to file
     figure_file = log_file.replace(".jsonl", ".png")
