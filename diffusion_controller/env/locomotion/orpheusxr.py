@@ -151,6 +151,7 @@ class OrpheusEnv(mujoco_env.MujocoEnv, utils.EzPickle):
         ctrl_cost_weight: float = 0.5,
         contact_cost_weight: float = 5e-4,
         interaction_cost_weight: float = 5e-4,
+        work_cost_weight: float = 5e-4,
         healthy_angle_range: Tuple[float, float] = (-0.785, 0.785),
         ctrl_torque_range: Tuple[float, float] = (-1.0, 1.0),
         contact_force_range: Tuple[float, float] = (-1.0, 1.0),
@@ -162,8 +163,10 @@ class OrpheusEnv(mujoco_env.MujocoEnv, utils.EzPickle):
         random_init: bool = False,
         exclude_current_position_from_observation: bool = True,
         exclude_current_velocity_from_observation: bool = True,
+        include_action_in_observation: bool = True,
         include_cfrc_ext_in_const: bool = True,
         include_cfrc_int_in_cost: bool = True,
+        include_work_in_cost: bool = True,
         **kwargs,
     ):
         utils.EzPickle.__init__(
@@ -181,6 +184,7 @@ class OrpheusEnv(mujoco_env.MujocoEnv, utils.EzPickle):
             ctrl_cost_weight,
             contact_cost_weight,
             interaction_cost_weight,
+            work_cost_weight,
             healthy_angle_range,
             ctrl_torque_range,
             contact_force_range,
@@ -192,8 +196,10 @@ class OrpheusEnv(mujoco_env.MujocoEnv, utils.EzPickle):
             random_init,
             exclude_current_position_from_observation,
             exclude_current_velocity_from_observation,
+            include_action_in_observation,
             include_cfrc_ext_in_const,
             include_cfrc_int_in_cost,
+            include_work_in_cost,
             **kwargs,
         )
 
@@ -214,6 +220,7 @@ class OrpheusEnv(mujoco_env.MujocoEnv, utils.EzPickle):
         self._ctrl_cost_weight = ctrl_cost_weight
         self._contact_cost_weight = contact_cost_weight
         self._interaction_cost_weight = interaction_cost_weight
+        self._work_cost_weight = work_cost_weight
 
         self._healthy_angle_range = healthy_angle_range
         self._ctrl_torque_range = ctrl_torque_range
@@ -230,14 +237,18 @@ class OrpheusEnv(mujoco_env.MujocoEnv, utils.EzPickle):
         self._exclude_current_velocity_from_observation = (
             exclude_current_velocity_from_observation
         )
+        self._include_action_in_observation = include_action_in_observation
         self._include_cfrc_ext_in_const = include_cfrc_ext_in_const
         self._include_cfrc_int_in_cost = include_cfrc_int_in_cost
+        self._include_work_in_cost = include_work_in_cost
 
         num_obs = 16
         if not exclude_current_position_from_observation:
             num_obs += 2
         if not exclude_current_velocity_from_observation:
             num_obs += 3
+        if include_action_in_observation:
+            num_obs += 4
         observation_space = spaces.Box(
             low=-np.inf, high=np.inf, shape=(num_obs,), dtype=np.float64
         )
@@ -271,6 +282,9 @@ class OrpheusEnv(mujoco_env.MujocoEnv, utils.EzPickle):
             # "qacc": self.data.qacc.flat[: self._qacc_end_idx].size,
             "cacc": self.data.cacc[1][-self._qacc_end_idx :].size,
         }
+        if include_action_in_observation:
+            self.observation_structure["action"] = self.action_space.shape[0]
+        assert num_obs == sum(v for _, v in self.observation_structure.items())
 
         self._velocity_controller_esum = np.zeros(self.action_space.shape)
         self._velocity_controller_elast = np.zeros(self.action_space.shape)
@@ -338,6 +352,15 @@ class OrpheusEnv(mujoco_env.MujocoEnv, utils.EzPickle):
             * self._interaction_cost_weight
         )
 
+    def work_cost(self, last_wheel_angles: np.ndarray) -> float:
+        return (
+            np.abs(
+                self.data.qfrc_actuator.flat.copy()[6:].T
+                @ (self.data.qpos.flat.copy()[-4:] - last_wheel_angles)
+            )
+            * self._work_cost_weight
+        )
+
     @property
     def is_alive(self) -> bool:
         min_angle, max_angle = self._healthy_angle_range
@@ -397,22 +420,23 @@ class OrpheusEnv(mujoco_env.MujocoEnv, utils.EzPickle):
         )
 
     def step(self, action):  # type: ignore
+        last_wheel_angles = self.data.qpos.flat.copy()[-4:]
         self.do_simulation(self.velocity_controller(action), self.frame_skip)
 
-        reward, info = self._get_rew(self.data.qvel.flat.copy()[0])
+        reward, info = self._get_rew(self.data.qvel.flat.copy()[0], last_wheel_angles)
 
         if self.render_mode == "human":
             self.render()
 
         return (
-            self._get_obs(),
+            self._get_obs(action),
             reward,
             self.terminated,
             self.truncated,
             info,
         )
 
-    def _get_obs(self):
+    def _get_obs(self, action):
         position = self.data.qpos.flat.copy()[self._qpos_start_idx : self._qpos_end_idx]
         position = np.concatenate([position, self.roll_pitch])
 
@@ -439,14 +463,18 @@ class OrpheusEnv(mujoco_env.MujocoEnv, utils.EzPickle):
             print(f"velocities:     {[f'{v:.9f}' for v in velocity]}")
             print(f"torques:        {[f'{t:.9f}' for t in torque]}")
             print(f"accelerations:  {[f'{a:.9f}' for a in acceleration]}")
+            if self._include_action_in_observation:
+                print(f"action:         {[f'{a:.9f}' for a in action]}")
             print()
 
         if int(os.getenv("DEBUG", "0")) == 3:
             self.print_mujoco_data()
 
+        if self._include_action_in_observation:
+            return np.concatenate([position, velocity, torque, acceleration, action])
         return np.concatenate([position, velocity, torque, acceleration])
 
-    def _get_rew(self, x_velocity: float):
+    def _get_rew(self, x_velocity: float, last_wheel_angles: np.ndarray):
         forward_reward = x_velocity * self._forward_reward_weight
         healthy_reward = self.healthy_reward
         acceleration_reward = self.acceleration_reward
@@ -455,11 +483,14 @@ class OrpheusEnv(mujoco_env.MujocoEnv, utils.EzPickle):
         ctrl_cost = self.control_cost
         contact_cost = self.contact_cost
         interaction_cost = self.interaction_cost
+        work_cost = self.work_cost(last_wheel_angles)
         costs = ctrl_cost
         if self._include_cfrc_ext_in_const:
             costs += contact_cost
         if self._include_cfrc_int_in_cost:
             costs += interaction_cost
+        if self._include_work_in_cost:
+            costs += work_cost
 
         reward = rewards - costs
 
@@ -470,6 +501,7 @@ class OrpheusEnv(mujoco_env.MujocoEnv, utils.EzPickle):
             "reward_ctrl": -ctrl_cost,
             "reward_contact": -contact_cost,
             "reward_interaction": -interaction_cost,
+            "reward_work": -work_cost,
             "reward_total": reward,
         }
 
@@ -501,7 +533,7 @@ class OrpheusEnv(mujoco_env.MujocoEnv, utils.EzPickle):
 
         self.set_state(qpos, qvel)
 
-        return self._get_obs()
+        return self._get_obs(np.zeros(self.action_space.shape))
 
     def print_mujoco_data(self):
         # https://github.com/google-deepmind/mujoco/blob/85e9cff0c11cda8d962e13bffe127e088a9b3010/include/mujoco/mjdata.h#L480
@@ -639,6 +671,7 @@ class OrpheusLocomotionConfig:
     ctrl_cost_weight: float = 0
     contact_cost_weight: float = 0
     interaction_cost_weight: float = 0
+    work_cost_weight: float = 0
     healthy_angle_range: Tuple[float, float] = (0, 0)
     ctrl_torque_range: Tuple[float, float] = (0, 0)
     contact_force_range: Tuple[float, float] = (0, 0)
@@ -650,8 +683,10 @@ class OrpheusLocomotionConfig:
     random_init: bool = False
     exclude_current_position_from_observation: bool = False
     exclude_current_velocity_from_observation: bool = False
+    include_action_in_observation: bool = False
     include_cfrc_ext_in_const: bool = False
     include_cfrc_int_in_cost: bool = False
+    include_work_in_cost: bool = False
     close_reward_weight: float = 0
     success_reward_weight: float = 0
     goal_cost_weight: float = 0
@@ -697,6 +732,7 @@ class OrpheusLocomotionEnv(goal_reaching_env.GoalReachingEnv, OrpheusEnv):  # ty
         ctrl_cost_weight: float = 0.1,
         contact_cost_weight: float = 0.0025,
         interaction_cost_weight: float = 0.0025,
+        work_cost_weight: float = 0.0025,
         healthy_angle_range: Tuple[float, float] = (-0.785, 0.785),
         ctrl_torque_range: Tuple[float, float] = (-1.0, 1.0),
         contact_force_range: Tuple[float, float] = (-1.0, 1.0),
@@ -708,8 +744,10 @@ class OrpheusLocomotionEnv(goal_reaching_env.GoalReachingEnv, OrpheusEnv):  # ty
         random_init: bool = False,
         exclude_current_position_from_observation: bool = True,
         exclude_current_velocity_from_observation: bool = True,
+        include_action_in_observation: bool = True,
         include_cfrc_ext_in_const: bool = True,
         include_cfrc_int_in_cost: bool = True,
+        include_work_in_cost: bool = True,
         goal_sampler=goal_reaching_env.differential_goal_sampler,
         curriculum_goal_sampler=goal_reaching_env.differential_curriculum_goal_sampler,
         close_reward_weight: float = 2.0,
@@ -743,6 +781,7 @@ class OrpheusLocomotionEnv(goal_reaching_env.GoalReachingEnv, OrpheusEnv):  # ty
             ctrl_cost_weight=ctrl_cost_weight,
             contact_cost_weight=contact_cost_weight,
             interaction_cost_weight=interaction_cost_weight,
+            work_cost_weight=work_cost_weight,
             healthy_angle_range=healthy_angle_range,
             ctrl_torque_range=ctrl_torque_range,
             contact_force_range=contact_force_range,
@@ -754,8 +793,10 @@ class OrpheusLocomotionEnv(goal_reaching_env.GoalReachingEnv, OrpheusEnv):  # ty
             random_init=random_init,
             exclude_current_position_from_observation=exclude_current_position_from_observation,
             exclude_current_velocity_from_observation=exclude_current_velocity_from_observation,
+            include_action_in_observation=include_action_in_observation,
             include_cfrc_ext_in_const=include_cfrc_ext_in_const,
             include_cfrc_int_in_cost=include_cfrc_int_in_cost,
+            include_work_in_cost=include_work_in_cost,
             **kwargs,
         )
         goal_reaching_env.GoalReachingEnv.__init__(
@@ -790,6 +831,7 @@ class OrpheusLocomotionEnv(goal_reaching_env.GoalReachingEnv, OrpheusEnv):  # ty
             ctrl_cost_weight=ctrl_cost_weight,
             contact_cost_weight=contact_cost_weight,
             interaction_cost_weight=interaction_cost_weight,
+            work_cost_weight=work_cost_weight,
             healthy_angle_range=healthy_angle_range,
             ctrl_torque_range=ctrl_torque_range,
             contact_force_range=contact_force_range,
@@ -801,8 +843,10 @@ class OrpheusLocomotionEnv(goal_reaching_env.GoalReachingEnv, OrpheusEnv):  # ty
             random_init=random_init,
             exclude_current_position_from_observation=exclude_current_position_from_observation,
             exclude_current_velocity_from_observation=exclude_current_velocity_from_observation,
+            include_action_in_observation=include_action_in_observation,
             include_cfrc_ext_in_const=include_cfrc_ext_in_const,
             include_cfrc_int_in_cost=include_cfrc_int_in_cost,
+            include_work_in_cost=include_work_in_cost,
             close_reward_weight=close_reward_weight,
             success_reward_weight=success_reward_weight,
             goal_cost_weight=goal_cost_weight,

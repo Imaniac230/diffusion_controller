@@ -308,8 +308,8 @@ class GoalReachingEnv(object):
             info,
         )
 
-    def _get_obs(self):
-        base_observations = self.BASE_ENV._get_obs(self)
+    def _get_obs(self, action):
+        base_observations = self.BASE_ENV._get_obs(self, action)
 
         # TODO(goal-direction): use a simple element diff or tune more for lin/ang velocity, or just pass the goal explicitly?
         goal_direction = self._goal_scheduler.goal - self.achieved_goal
@@ -326,8 +326,10 @@ class GoalReachingEnv(object):
             "desired_goal": self._goal_scheduler.goal,
         }
 
-    def _get_rew(self, x_velocity: float):
-        base_reward, base_info = self.BASE_ENV._get_rew(self, x_velocity)
+    def _get_rew(self, x_velocity: float, last_wheel_angles: np.ndarray):
+        base_reward, base_info = self.BASE_ENV._get_rew(
+            self, x_velocity, last_wheel_angles
+        )
 
         reward, reward_info = (
             self._get_rew_sparse() if self._sparse_reward else self._get_rew_dense()
