@@ -3,12 +3,13 @@ import numpy as np
 
 from diffusion_controller.utils.common import ObservationTracker
 
-# TODO(observation-history): modify the policy and all relevant buffers to handle the additional history elements
-
 
 class EnvWrapper:
-    def __init__(self, env, observation_history, device="cuda"):
+    def __init__(
+        self, env, observation_history, use_observation_history=False, device="cuda"
+    ):
         self.env = env
+        self.use_history = use_observation_history
         self.observation_tracker = ObservationTracker(
             self.env.observation_space["observation"],
             history_length=observation_history,
@@ -23,14 +24,18 @@ class EnvWrapper:
 
     def reset(self):
         ob, _ = self.env.reset()
-        self.observation_tracker.reset(ob["observation"])
-        return self.cast(ob["observation"], dtype=torch.float32)
+        ob_hist = self.observation_tracker.reset(ob["observation"])
+        return self.cast(ob["observation"], dtype=torch.float32), self.cast(
+            ob_hist, dtype=torch.float32
+        ) if self.use_history else None
 
     def step(self, actions):
         next_observations, rewards, terminated, truncated, infos = self.env.step(
             actions.cpu().numpy()
         )
-        self.observation_tracker.update(next_observations["observation"])
+        next_observations_history = self.observation_tracker.update(
+            next_observations["observation"]
+        )
         dones = np.logical_or(terminated, truncated)
         timeouts = torch.tensor(truncated).bool().to(self.device)
         successes = (
@@ -45,6 +50,9 @@ class EnvWrapper:
             self.cast(next_observations["observation"], dtype=torch.float32),
             self.cast(rewards),
             self.cast(dones).long(),
+            self.cast(next_observations_history, dtype=torch.float32)
+            if self.use_history
+            else None,
             info_ret,
         )
 

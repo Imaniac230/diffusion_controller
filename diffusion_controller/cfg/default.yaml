@@ -11,9 +11,10 @@ graphics_device_id: 0
 seed: 42
 log_freq: 2
 eval_freq: 100
-max_step: 3000000 # 3000000/256/100 -> ~117 steps per env epoch
+max_step: 6000000 # 3000000/256/100 -> ~117 steps per env epoch
 max_time: 3600 # in seconds
-observation_history: 10 #TODO: extend the policy with a transformer encoder layer to utilize the observation history
+observation_history: 10
+use_obs_history: True
 
 artifact: null
 finetune: False

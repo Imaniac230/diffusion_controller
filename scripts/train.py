@@ -27,6 +27,27 @@ from diffusion_controller.utils.common import set_random_seed
 from diffusion_controller.utils.model_util import load_model, save_model
 
 
+def count_params(module, depth=1, non_embedding=True):
+    def count():
+        return {
+            f"depth_{depth}": {
+                f"{n}": sum(
+                    0 if (non_embedding and n.endswith("wpe.weight")) else p.numel()
+                    for n, p in m.named_parameters()
+                )
+                for n, m in module.named_children()
+            }
+        }
+
+    if depth > 1:
+        out = count()
+        for m in module.children():
+            out.update(count_params(m, depth=depth - 1))
+        return out
+
+    return count()
+
+
 @hydra.main(
     config_path=diffusion_controller.LIB_PATH.joinpath("cfg").as_posix(),
     config_name="default",
@@ -80,6 +101,7 @@ def main(cfg: DictConfig):
             num_envs=cfg.num_envs,
         ),
         observation_history=cfg.observation_history,
+        use_observation_history=cfg.use_obs_history,
         device=cfg.device,
     )
     eval_env = EnvWrapper(
@@ -94,6 +116,7 @@ def main(cfg: DictConfig):
             num_envs=cfg.eval_num_envs,
         ),
         observation_history=cfg.observation_history,
+        use_observation_history=cfg.use_obs_history,
         device=cfg.device,
     )
 
@@ -114,6 +137,12 @@ def main(cfg: DictConfig):
         if cfg.algo.obs_norm:
             load_model(agent.obs_rms, "obs_rms", cfg)
 
+    logger.info(f"params actor: {count_params(agent.actor, depth=1)}")
+    logger.info(f"params critic: {count_params(agent.critic, depth=1)}")
+    logger.info(f"params intrinsic: {count_params(agent.intrinsic.rnd_model, depth=1)}")
+    if cfg.algo.obs_norm:
+        logger.info(f"params obs_rms: {count_params(agent.obs_rms, depth=1)}")
+
     global_steps = 0
     agent.reset_agent()
     ret_max = float("-inf")
@@ -125,6 +154,7 @@ def main(cfg: DictConfig):
             capacity=int(cfg.algo.memory_size),
             obs_dim=agent.obs_dim,
             action_dim=agent.action_dim,
+            obs_hist_dim=agent.obs_hist_dim,
             device=cfg.device,
         )
 
@@ -155,19 +185,19 @@ def main(cfg: DictConfig):
             current_lengths = torch.zeros(
                 num_envs, dtype=torch.float32, device=cfg.device
             )
-            obs = eval_env.reset()
+            obs, obs_hist = eval_env.reset()
             # TODO: check how the trackers accumulate rewards - for each env independently or actually loose some data by shifting the buffers?
             for _ in range(max_step):  # run an episode
                 if cfg.algo.obs_norm:
-                    action = actor(normalizer.normalize(obs))
+                    action = actor(normalizer.normalize(obs), obs_hist)
                 else:
                     if cfg.algo.name == "DDiffPG":
                         # add random embedding [zeros]
                         obs = add_embedding(
                             obs, torch.zeros(cfg.algo.embedding_dim, device=obs.device)
                         )
-                    action = actor(obs).detach()
-                next_obs, reward, done, info = eval_env.step(action)
+                    action = actor(obs, obs_hist).detach()
+                next_obs, reward, done, next_obs_hist, info = eval_env.step(action)
                 current_returns += reward
                 current_lengths += 1
                 env_done_indices = torch.where(done)[0]
@@ -176,6 +206,7 @@ def main(cfg: DictConfig):
                 current_returns[env_done_indices] = 0
                 current_lengths[env_done_indices] = 0
                 obs = next_obs
+                obs_hist = next_obs_hist
 
             ret_mean = return_tracker.mean()
             step_mean = step_tracker.mean()

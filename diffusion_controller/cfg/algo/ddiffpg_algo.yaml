@@ -1,6 +1,7 @@
 defaults:
   - actor_critic.yaml
   - _self_
+  - gpt: gpt.yaml
 
 name: "DDiffPG"
 horizon_len: 1
