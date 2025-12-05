@@ -36,10 +36,13 @@ def set_random_seed(cfg, checkpoint=None):
 
 
 class ObservationTracker:
-    def __init__(self, observation_space, history_length: int = 1) -> None:
+    def __init__(
+        self, observation_space, history_length: int = 1, eval_mode: bool = False
+    ) -> None:
         assert history_length > 0, "History must have at least one observation."
         self.history_length = history_length
         self.observation_space = observation_space
+        self.eval_mode = eval_mode
 
         self._num_envs: int = (
             self.observation_space.shape[0]
@@ -61,11 +64,15 @@ class ObservationTracker:
         )
 
     def reset(self, obs) -> np.ndarray:
-        # TODO(history-init): decide if we should initialize the history buffers with the same initial observation,
-        # or keep only the single observation and let the rest of the buffer be initialized by some default or zero
         for o in self._observation_history:
             o.clear()
-        return self.update(obs)
+
+        if self.eval_mode:
+            return self.update(obs)
+
+        for _ in range(self.history_length):
+            self.update(obs)
+        return self.get()
 
     def update(self, obs) -> np.ndarray:
         assert self.observation_space.shape == obs.shape, (

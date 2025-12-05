@@ -117,6 +117,7 @@ def main(cfg: DictConfig):
         ),
         observation_history=cfg.observation_history,
         use_observation_history=cfg.use_obs_history,
+        eval_mode=True,
         device=cfg.device,
     )
 

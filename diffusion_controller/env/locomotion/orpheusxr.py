@@ -732,7 +732,7 @@ class OrpheusLocomotionEnv(goal_reaching_env.GoalReachingEnv, OrpheusEnv):  # ty
         ctrl_cost_weight: float = 0.1,
         contact_cost_weight: float = 0.0025,
         interaction_cost_weight: float = 0.0025,
-        work_cost_weight: float = 0.0025,
+        work_cost_weight: float = 0.02,
         healthy_angle_range: Tuple[float, float] = (-0.785, 0.785),
         ctrl_torque_range: Tuple[float, float] = (-1.0, 1.0),
         contact_force_range: Tuple[float, float] = (-1.0, 1.0),

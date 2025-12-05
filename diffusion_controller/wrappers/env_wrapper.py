@@ -6,13 +6,19 @@ from diffusion_controller.utils.common import ObservationTracker
 
 class EnvWrapper:
     def __init__(
-        self, env, observation_history, use_observation_history=False, device="cuda"
+        self,
+        env,
+        observation_history,
+        use_observation_history=False,
+        eval_mode=False,
+        device="cuda",
     ):
         self.env = env
         self.use_history = use_observation_history
         self.observation_tracker = ObservationTracker(
             self.env.observation_space["observation"],
             history_length=observation_history,
+            eval_mode=eval_mode,
         )
         self.observation_space = np.zeros(
             self.env.observation_space["observation"].shape[1]
