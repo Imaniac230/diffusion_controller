@@ -8,7 +8,7 @@ class EnvWrapper:
     def __init__(
         self,
         env,
-        observation_history,
+        observation_history_len,
         use_observation_history=False,
         eval_mode=False,
         device="cuda",
@@ -17,7 +17,7 @@ class EnvWrapper:
         self.use_history = use_observation_history
         self.observation_tracker = ObservationTracker(
             self.env.observation_space["observation"],
-            history_length=observation_history,
+            history_length=observation_history_len,
             eval_mode=eval_mode,
         )
         self.observation_space = np.zeros(

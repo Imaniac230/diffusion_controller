@@ -13,7 +13,7 @@ log_freq: 2
 eval_freq: 100
 max_step: 6000000 # 3000000/256/100 -> ~117 steps per env epoch
 max_time: 3600 # in seconds
-observation_history: 10
+observation_history_len: 5
 use_obs_history: True
 
 artifact: null

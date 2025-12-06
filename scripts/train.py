@@ -10,6 +10,7 @@ from loguru import logger
 from omegaconf import DictConfig
 from PIL import Image
 from pathlib import Path
+from collections import deque
 
 from ddiffpg.algo import alg_name_to_path
 from ddiffpg.replay.simple_replay import ReplayBuffer
@@ -100,7 +101,7 @@ def main(cfg: DictConfig):
             goal_add_random_noise=cfg.env.goal_add_random_noise,
             num_envs=cfg.num_envs,
         ),
-        observation_history=cfg.observation_history,
+        observation_history_len=cfg.observation_history_len,
         use_observation_history=cfg.use_obs_history,
         device=cfg.device,
     )
@@ -115,7 +116,7 @@ def main(cfg: DictConfig):
             use_goal_curriculum=False,
             num_envs=cfg.eval_num_envs,
         ),
-        observation_history=cfg.observation_history,
+        observation_history_len=cfg.observation_history_len,
         use_observation_history=cfg.use_obs_history,
         eval_mode=True,
         device=cfg.device,
@@ -149,8 +150,9 @@ def main(cfg: DictConfig):
     ret_max = float("-inf")
     is_off_policy = cfg.algo.name != "PPO"
     checkpoint_target: float = 10.0
+    diffusion_algo_names = ["DDiffPG", "DDPG"]
 
-    if is_off_policy and cfg.algo.name != "DDiffPG":
+    if is_off_policy and cfg.algo.name not in diffusion_algo_names:
         memory = ReplayBuffer(
             capacity=int(cfg.algo.memory_size),
             obs_dim=agent.obs_dim,
@@ -163,15 +165,19 @@ def main(cfg: DictConfig):
     trajectory, steps = agent.explore_env(env, cfg.algo.warm_up, random=True)
     if is_off_policy and trajectory is not None:
         memory.add_to_buffer(trajectory)
-    if cfg.algo.name == "DDiffPG":
+    if cfg.algo.name in diffusion_algo_names:
         agent.diffusion_buffer.update_cluster()
         agent.explore_embedding = agent.diffusion_buffer.embeddings[0]
+
+    if cfg.algo.name == "DDPG":
+        # sequence of batched actions of shape (B, action_dim)
+        actions = deque([], maxlen=cfg.algo.target_horizon_len)
 
     for iter_t in count():
         # evaluation
         if iter_t % cfg.eval_freq == 0:
             # update cluster
-            if cfg.algo.name == "DDiffPG":
+            if cfg.algo.name in diffusion_algo_names:
                 agent.diffusion_buffer.update_cluster()
 
             num_envs = cfg.eval_num_envs
@@ -187,17 +193,28 @@ def main(cfg: DictConfig):
                 num_envs, dtype=torch.float32, device=cfg.device
             )
             obs, obs_hist = eval_env.reset()
-            # TODO: check how the trackers accumulate rewards - for each env independently or actually loose some data by shifting the buffers?
+            # TODO: check how the trackers accumulate rewards - for each env independently or actually lose some data by shifting the buffers?
             for _ in range(max_step):  # run an episode
                 if cfg.algo.obs_norm:
                     action = actor(normalizer.normalize(obs), obs_hist)
                 else:
-                    if cfg.algo.name == "DDiffPG":
+                    if cfg.algo.name in diffusion_algo_names:
                         # add random embedding [zeros]
                         obs = add_embedding(
                             obs, torch.zeros(cfg.algo.embedding_dim, device=obs.device)
                         )
                     action = actor(obs, obs_hist).detach()
+                if cfg.algo.name == "DDPG":
+                    if len(actions) == 0:
+                        if cfg.algo.predict_only_future_actions:
+                            # (B, T, action_dim) -> (T, B, action_dim)
+                            actions.extend(action.transpose(0, 1))
+                        else:
+                            start = cfg.observation_history_len - 1
+                            end = start + cfg.algo.target_horizon_len
+                            # (B, T, action_dim) -> (T, B, action_dim)
+                            actions.extend(action[:, start:end].transpose(0, 1))
+                    action = actions.popleft()
                 next_obs, reward, done, next_obs_hist, info = eval_env.step(action)
                 current_returns += reward
                 current_lengths += 1
@@ -215,7 +232,7 @@ def main(cfg: DictConfig):
                 ret_max = ret_mean
 
             if iter_t % (cfg.eval_freq * 5) == 0:
-                if cfg.algo.name == "DDiffPG":
+                if cfg.algo.name in diffusion_algo_names:
                     if agent.diffusion_buffer.plot is not None:
                         traj_list, clusters, Z = agent.diffusion_buffer.plot
                         if Z is not None:
@@ -235,13 +252,13 @@ def main(cfg: DictConfig):
                     rms=normalizer.get_states() if cfg.algo.obs_norm else None,
                     ret_max=f"{ret_mean}",
                     embedding=agent.diffusion_buffer.embeddings
-                    if cfg.algo.name == "DDiffPG"
+                    if cfg.algo.name in diffusion_algo_names
                     else None,
                     coverage=None,
                 )
 
             if (ret_mean - checkpoint_target) > 5:
-                if cfg.algo.name == "DDiffPG":
+                if cfg.algo.name in diffusion_algo_names:
                     Q_dicts = []
                     for Q in agent.diffusion_buffer.Qs:
                         Q_dicts.append(Q["Q"].state_dict())
@@ -254,7 +271,7 @@ def main(cfg: DictConfig):
                     rms=normalizer.get_states() if cfg.algo.obs_norm else None,
                     ret_max=f"{ret_mean}",
                     embedding=agent.diffusion_buffer.embeddings
-                    if cfg.algo.name == "DDiffPG"
+                    if cfg.algo.name in diffusion_algo_names
                     else None,
                     coverage=None,
                 )
@@ -279,7 +296,7 @@ def main(cfg: DictConfig):
             logger.info(f"{eval_info}")
 
         # TODO: experiment with different horizon lengths
-        if cfg.algo.name == "DDiffPG":
+        if cfg.algo.name in diffusion_algo_names:
             _, steps = agent.explore_env(
                 env, cfg.algo.horizon_len, random=False, total_steps=global_steps
             )
@@ -289,7 +306,7 @@ def main(cfg: DictConfig):
             )
         global_steps += steps
 
-        if cfg.algo.name == "DDiffPG":
+        if cfg.algo.name in diffusion_algo_names:
             log_info = agent.update_net()
         elif is_off_policy:
             if trajectory is not None:
