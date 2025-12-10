@@ -5,13 +5,13 @@ defaults:
   - gpt_decoder: gpt.yaml
 
 name: "DDPG"
-horizon_len: 10
-target_horizon_len: 5
+horizon_len: 8
+target_horizon_len: 2
 memory_size: 2000 # number of trajectories
 nstep: 1
 tau: 0.05
 gamma: 0.99
-warm_up: 500
+warm_up: 63
 mlp_encoder: False
 predict_only_future_actions: False
 act_class: DiffusionTransformerPolicy

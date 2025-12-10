@@ -193,6 +193,8 @@ def main(cfg: DictConfig):
                 num_envs, dtype=torch.float32, device=cfg.device
             )
             obs, obs_hist = eval_env.reset()
+            if cfg.algo.name == "DDPG":
+                actions.clear()
             # TODO: check how the trackers accumulate rewards - for each env independently or actually lose some data by shifting the buffers?
             for _ in range(max_step):  # run an episode
                 if cfg.algo.obs_norm:
@@ -295,16 +297,15 @@ def main(cfg: DictConfig):
             }
             logger.info(f"{eval_info}")
 
-        # TODO: experiment with different horizon lengths
         if cfg.algo.name in diffusion_algo_names:
-            _, steps = agent.explore_env(
-                env, cfg.algo.horizon_len, random=False, total_steps=global_steps
-            )
+            _, steps = agent.explore_env(env, 1, random=False, total_steps=global_steps)
         else:
             trajectory, steps = agent.explore_env(
                 env, cfg.algo.horizon_len, random=False
             )
         global_steps += steps
+
+        agent.update_actor_lr(global_steps)
 
         if cfg.algo.name in diffusion_algo_names:
             log_info = agent.update_net()
@@ -317,6 +318,7 @@ def main(cfg: DictConfig):
 
         if iter_t % cfg.log_freq == 0:
             log_info["train/successful_goals"] = env.successful_goals.mean()
+            log_info["train/actor_lr"] = agent.actor_lr
             log_info["global_steps"] = global_steps
             log_info["total_time"] = time.time() - start_time
             log_info = {
