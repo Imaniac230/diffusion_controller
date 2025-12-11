@@ -7,7 +7,7 @@ from omegaconf import DictConfig
 from loguru import logger
 
 from ddiffpg.algo import alg_name_to_path
-from ddiffpg.utils.common import set_random_seed, preprocess_cfg, load_class_from_path
+from ddiffpg.utils.common import set_random_seed, load_class_from_path
 from ddiffpg.utils.torch_util import add_embedding
 
 import diffusion_controller
@@ -40,6 +40,10 @@ def play(cfg: DictConfig):
             goal_sampler=goal,
             render_mode="rgb_array" if cfg.num_envs > rendering_limit else "human",
         ),
+        observation_history_len=cfg.observation_history_len,
+        use_observation_history=cfg.use_obs_history,
+        eval_mode=True,
+        device=cfg.device,
     )
     display_env = EnvWrapper(
         gym.make_vec(
@@ -48,6 +52,10 @@ def play(cfg: DictConfig):
             goal_sampler=goal,
             render_mode="rgb_array" if cfg.eval_num_envs > rendering_limit else "human",
         ),
+        observation_history_len=cfg.observation_history_len,
+        use_observation_history=cfg.use_obs_history,
+        eval_mode=True,
+        device=cfg.device,
     )
 
     algo_name = cfg.algo.name
@@ -66,7 +74,7 @@ def play(cfg: DictConfig):
 
     actor = agent.actor
     normalizer = agent.obs_rms
-    obs = env.reset()
+    obs, obs_hist = env.reset()
     display_env.reset()
 
     all_done = torch.zeros(cfg.num_envs, device=obs.device)
@@ -75,13 +83,13 @@ def play(cfg: DictConfig):
     while True:
         if cfg.algo.obs_norm:
             obs = normalizer.normalize(obs)
-            action = actor(obs)
+            action = actor(obs, obs_hist)
         else:
             obs = add_embedding(
                 obs, torch.zeros(cfg.algo.embedding_dim, device=obs.device)
             )
-            action = actor(obs).detach()
-        obs, _, dones, _ = env.step(action)
+            action = actor(obs, obs_hist).detach()
+        obs, _, dones, obs_hist, _ = env.step(action)
         # display_env.step(torch.tensor(env.env.action_space.sample()))
         # display_env.step(
         #     action[

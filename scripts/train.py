@@ -150,7 +150,7 @@ def main(cfg: DictConfig):
     ret_max = float("-inf")
     is_off_policy = cfg.algo.name != "PPO"
     checkpoint_target: float = 10.0
-    diffusion_algo_names = ["DDiffPG", "DDPG"]
+    diffusion_algo_names = ["DDiffPG", "DTDiffPG"]
 
     if is_off_policy and cfg.algo.name not in diffusion_algo_names:
         memory = ReplayBuffer(
@@ -169,7 +169,7 @@ def main(cfg: DictConfig):
         agent.diffusion_buffer.update_cluster()
         agent.explore_embedding = agent.diffusion_buffer.embeddings[0]
 
-    if cfg.algo.name == "DDPG":
+    if cfg.algo.name == "DTDiffPG":
         # sequence of batched actions of shape (B, action_dim)
         actions = deque([], maxlen=cfg.algo.target_horizon_len)
 
@@ -193,7 +193,7 @@ def main(cfg: DictConfig):
                 num_envs, dtype=torch.float32, device=cfg.device
             )
             obs, obs_hist = eval_env.reset()
-            if cfg.algo.name == "DDPG":
+            if cfg.algo.name == "DTDiffPG":
                 actions.clear()
             # TODO: check how the trackers accumulate rewards - for each env independently or actually lose some data by shifting the buffers?
             for _ in range(max_step):  # run an episode
@@ -206,7 +206,7 @@ def main(cfg: DictConfig):
                             obs, torch.zeros(cfg.algo.embedding_dim, device=obs.device)
                         )
                     action = actor(obs, obs_hist).detach()
-                if cfg.algo.name == "DDPG":
+                if cfg.algo.name == "DTDiffPG":
                     if len(actions) == 0:
                         if cfg.algo.predict_only_future_actions:
                             # (B, T, action_dim) -> (T, B, action_dim)

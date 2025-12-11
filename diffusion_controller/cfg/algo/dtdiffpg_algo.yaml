@@ -4,7 +4,7 @@ defaults:
   - gpt_encoder: gpt.yaml
   - gpt_decoder: gpt.yaml
 
-name: "DDPG"
+name: "DTDiffPG"
 horizon_len: 8
 target_horizon_len: 2
 memory_size: 2000 # number of trajectories
