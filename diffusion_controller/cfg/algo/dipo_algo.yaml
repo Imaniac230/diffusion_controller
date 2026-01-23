@@ -11,7 +11,7 @@ tau: 0.05
 gamma: 0.99
 warm_up: 32
 act_class: DiffusionPolicy
-cri_class: DistributionalDoubleQ
+cri_class: DistributionalDoubleQ # [DistributionalDoubleQ, DoubleQ]
 
 update_times: 32
 no_tgt_actor: True

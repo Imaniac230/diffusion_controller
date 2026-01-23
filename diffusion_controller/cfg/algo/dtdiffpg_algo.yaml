@@ -16,7 +16,7 @@ mlp_encoder: False
 predict_only_future_actions: False
 adaptive_layer_norm: True # use DiT instead of cross-attention
 act_class: DiffusionTransformerPolicy
-cri_class: DistributionalDoubleQ
+cri_class: DistributionalDoubleQ # [DistributionalDoubleQ, DoubleQ]
 
 update_times: 32
 no_tgt_actor: True
@@ -43,6 +43,6 @@ v_max: 5
 num_atoms: 51
 
 cluster_threshold: null
-use_downsampling: False
+use_downsampling: True
 use_embedding: False
 embedding_dim: 5

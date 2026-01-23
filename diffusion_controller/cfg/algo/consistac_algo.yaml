@@ -11,7 +11,7 @@ tau: 0.05
 gamma: 0.99
 warm_up: 32
 act_class: Consistency
-cri_class: DoubleQ
+cri_class: DoubleQ # [DistributionalDoubleQ, DoubleQ]
 
 update_times: 32
 no_tgt_actor: True
