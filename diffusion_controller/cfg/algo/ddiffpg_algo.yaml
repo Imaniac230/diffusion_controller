@@ -33,8 +33,9 @@ noise:
   tgt_pol_noise_bound: 0.2
 
 distl: False
-v_min: 0
-v_max: 5
+# [v_min, v_max] should be chosen based on the range of cumulative reward expectation values in the env
+v_min: -10
+v_max: 80
 num_atoms: 51
 
 cluster_threshold: null

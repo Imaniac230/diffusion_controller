@@ -85,9 +85,10 @@ def play(cfg: DictConfig):
             obs = normalizer.normalize(obs)
             action = actor(obs, obs_hist)
         else:
-            obs = add_embedding(
-                obs, torch.zeros(cfg.algo.embedding_dim, device=obs.device)
-            )
+            if cfg.algo.name == "DDiffPG" or cfg.algo.name == "DTDiffPG":
+                obs = add_embedding(
+                    obs, torch.zeros(cfg.algo.embedding_dim, device=obs.device)
+                )
             action = actor(obs, obs_hist).detach()
         obs, _, dones, obs_hist, _ = env.step(action)
         # display_env.step(torch.tensor(env.env.action_space.sample()))
