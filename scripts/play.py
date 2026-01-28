@@ -3,6 +3,7 @@ import hydra
 import time
 import gymnasium as gym
 import numpy as np
+from collections import deque
 from omegaconf import DictConfig
 from loguru import logger
 
@@ -77,6 +78,10 @@ def play(cfg: DictConfig):
     obs, obs_hist = env.reset()
     display_env.reset()
 
+    if cfg.algo.name in ["DTDiffPG", "TDIPO"]:
+        # sequence of batched actions of shape (B, action_dim)
+        actions = deque([], maxlen=cfg.algo.target_horizon_len)
+
     all_done = torch.zeros(cfg.num_envs, device=obs.device)
     i = 0
 
@@ -85,11 +90,24 @@ def play(cfg: DictConfig):
             obs = normalizer.normalize(obs)
             action = actor(obs, obs_hist)
         else:
-            if cfg.algo.name == "DDiffPG" or cfg.algo.name == "DTDiffPG":
+            if cfg.algo.name in ["DDiffPG", "DTDiffPG"]:
                 obs = add_embedding(
                     obs, torch.zeros(cfg.algo.embedding_dim, device=obs.device)
                 )
             action = actor(obs, obs_hist).detach()
+        if cfg.algo.name in ["DTDiffPG", "TDIPO"]:
+            if len(actions) == 0:
+                # TODO(multi-env-horizon): this will have to be changed to keep track of actions for each env independently,
+                # to account for independent env resets, otherwise we could be incorrectly executing horizon actions after reset
+                if cfg.algo.predict_only_future_actions:
+                    # (B, T, action_dim) -> (T, B, action_dim)
+                    actions.extend(action.transpose(0, 1))
+                else:
+                    start = cfg.observation_history_len - 1
+                    end = start + cfg.algo.target_horizon_len
+                    # (B, T, action_dim) -> (T, B, action_dim)
+                    actions.extend(action[:, start:end].transpose(0, 1))
+            action = actions.popleft()
         obs, _, dones, obs_hist, _ = env.step(action)
         # display_env.step(torch.tensor(env.env.action_space.sample()))
         # display_env.step(
