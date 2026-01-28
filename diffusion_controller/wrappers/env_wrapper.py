@@ -1,7 +1,7 @@
 import torch
 import numpy as np
 
-from diffusion_controller.utils.common import ObservationTracker
+from ddiffpg.utils.common import ObservationTracker
 
 
 class EnvWrapper:

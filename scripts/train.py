@@ -163,7 +163,9 @@ def main(cfg: DictConfig):
             device=cfg.device,
         )
 
-    logger.info(f"Exploring randomly for {cfg.algo.warm_up} steps.")
+    logger.info(
+        f"Exploring randomly for {cfg.algo.warm_up * (cfg.algo.horizon_len if cfg.algo.name in transformer_algo_names else 0)} steps."
+    )
     trajectory, steps = agent.explore_env(env, cfg.algo.warm_up, random=True)
     if is_off_policy and trajectory is not None:
         memory.add_to_buffer(trajectory)
