@@ -4,7 +4,7 @@ import time
 import gymnasium as gym
 import numpy as np
 from collections import deque
-from omegaconf import DictConfig
+from omegaconf import OmegaConf
 from loguru import logger
 
 from ddiffpg.algo import alg_name_to_path
@@ -16,12 +16,11 @@ from diffusion_controller.wrappers.env_wrapper import EnvWrapper
 from diffusion_controller.utils.model_util import load_model
 
 
-@hydra.main(
-    config_path=diffusion_controller.LIB_PATH.joinpath("cfg").as_posix(),
-    config_name="default",
-)
-def play(cfg: DictConfig):
+def play(args):
     rendering_limit = 4
+
+    cfg = OmegaConf.load(f"{args.path}/.hydra/config.yaml")
+    cfg.artifact = f"{args.path}/models/model.pth"
 
     # rng = np.random.default_rng()
 
@@ -30,6 +29,8 @@ def play(cfg: DictConfig):
 
     # cfg = preprocess_cfg(cfg)
     set_random_seed(cfg.seed)
+    if args.num_envs is not None:
+        cfg.num_envs = args.num_envs
 
     logger.info(f"Creating {cfg.num_envs} '{cfg.env.name}' environments.")
     single_env = gym.make(cfg.env.name)
@@ -77,8 +78,10 @@ def play(cfg: DictConfig):
     normalizer = agent.obs_rms
     obs, obs_hist = env.reset()
     display_env.reset()
+    is_multimodal_policy = cfg.algo.name in ["DDiffPG", "DTDiffPG"]
+    is_transformer_policy = cfg.algo.name in ["DTDiffPG", "TDIPO"]
 
-    if cfg.algo.name in ["DTDiffPG", "TDIPO"]:
+    if is_transformer_policy:
         # sequence of batched actions of shape (B, action_dim)
         actions = deque([], maxlen=cfg.algo.target_horizon_len)
 
@@ -90,12 +93,12 @@ def play(cfg: DictConfig):
             obs = normalizer.normalize(obs)
             action = actor(obs, obs_hist)
         else:
-            if cfg.algo.name in ["DDiffPG", "DTDiffPG"]:
+            if is_multimodal_policy:
                 obs = add_embedding(
                     obs, torch.zeros(cfg.algo.embedding_dim, device=obs.device)
                 )
             action = actor(obs, obs_hist).detach()
-        if cfg.algo.name in ["DTDiffPG", "TDIPO"]:
+        if is_transformer_policy:
             if len(actions) == 0:
                 # TODO(multi-env-horizon): this will have to be changed to keep track of actions for each env independently,
                 # to account for independent env resets, otherwise we could be incorrectly executing horizon actions after reset
@@ -135,4 +138,11 @@ def play(cfg: DictConfig):
 
 
 if __name__ == "__main__":
-    play()
+    import argparse
+
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--path", type=str, required=True)
+    parser.add_argument("--num-envs", type=int, default=None)
+    args = parser.parse_args()
+
+    play(args)

@@ -39,10 +39,18 @@ class EnvWrapper:
         next_observations, rewards, terminated, truncated, infos = self.env.step(
             actions.cpu().numpy()
         )
-        next_observations_history = self.observation_tracker.update(
-            next_observations["observation"]
-        )
         dones = np.logical_or(terminated, truncated)
+        # NOTE: Vector env will automatically call reset() on terminated or truncated to each single underlying env.
+        # But we must make sure to reset the observation history accordingly as well.
+        done_indices = dones.nonzero()[0]
+        if len(done_indices) == 0:
+            next_observations_history = self.observation_tracker.update(
+                next_observations["observation"]
+            )
+        else:
+            next_observations_history = self.observation_tracker.reset(
+                next_observations["observation"], done_indices
+            )
         timeouts = torch.tensor(truncated).bool().to(self.device)
         successes = (
             torch.tensor(infos["success"]).to(self.device)
