@@ -4,6 +4,7 @@ import time
 import gymnasium as gym
 import numpy as np
 from collections import deque
+from copy import deepcopy
 from omegaconf import OmegaConf
 from loguru import logger
 
@@ -27,7 +28,8 @@ def play(args):
     def goal(np_random=None):
         return (np.array([1.0, 0.5]), [True, False, False, False, False, True])
 
-    # cfg = preprocess_cfg(cfg)
+    is_multimodal_policy = cfg.algo.name in ["DDiffPG", "DTDiffPG"]
+    is_transformer_policy = cfg.algo.name in ["DTDiffPG", "TDIPO"]
     set_random_seed(cfg.seed)
     if args.num_envs is not None:
         cfg.num_envs = args.num_envs
@@ -78,12 +80,16 @@ def play(args):
     normalizer = agent.obs_rms
     obs, obs_hist = env.reset()
     display_env.reset()
-    is_multimodal_policy = cfg.algo.name in ["DDiffPG", "DTDiffPG"]
-    is_transformer_policy = cfg.algo.name in ["DTDiffPG", "TDIPO"]
 
     if is_transformer_policy:
         # sequence of batched actions of shape (B, action_dim)
         actions = deque([], maxlen=cfg.algo.target_horizon_len)
+        # TODO(multi-env-horizon): a lot of this horizon and special action management code now has to be duplicated
+        # around in multiple places, we should instead create a nice reusable helper module for that
+        target_horizon_lens = (
+            torch.ones(cfg.num_envs).to(cfg.device) * cfg.algo.target_horizon_len
+        )
+        horizon_start_indices = torch.arange(cfg.num_envs, device=cfg.device)
 
     all_done = torch.zeros(cfg.num_envs, device=obs.device)
     i = 0
@@ -99,9 +105,14 @@ def play(args):
                 )
             action = actor(obs, obs_hist).detach()
         if is_transformer_policy:
-            if len(actions) == 0:
-                # TODO(multi-env-horizon): this will have to be changed to keep track of actions for each env independently,
-                # to account for independent env resets, otherwise we could be incorrectly executing horizon actions after reset
+            target_horizon_start_indices = torch.where(target_horizon_lens <= 0)[0]
+            new_horizon_indices = torch.cat(
+                [target_horizon_start_indices, horizon_start_indices]
+            ).unique()
+            if len(new_horizon_indices) != 0:
+                actions_bcp = deepcopy(actions)
+
+                # generate actions according to prediction type (as in diffusion_policy)
                 if cfg.algo.predict_only_future_actions:
                     # (B, T, action_dim) -> (T, B, action_dim)
                     actions.extend(action.transpose(0, 1))
@@ -110,7 +121,21 @@ def play(args):
                     end = start + cfg.algo.target_horizon_len
                     # (B, T, action_dim) -> (T, B, action_dim)
                     actions.extend(action[:, start:end].transpose(0, 1))
+
+                # NOTE: We're generating new actions for envs, where a new horizon has started or a target horizon was depleted,
+                # but must still keep all previously predicted actions from envs, where any horizon is still valid.
+                inverse_indices = [
+                    env_id
+                    for env_id in range(cfg.num_envs)
+                    if env_id not in new_horizon_indices
+                ]
+                if len(inverse_indices) != 0:
+                    for t, a in enumerate(actions_bcp):
+                        actions[t][inverse_indices, :] = a[inverse_indices, :]
+                target_horizon_lens[new_horizon_indices] = cfg.algo.target_horizon_len
+            assert len(actions) != 0
             action = actions.popleft()
+            target_horizon_lens -= 1
         obs, _, dones, obs_hist, _ = env.step(action)
         # display_env.step(torch.tensor(env.env.action_space.sample()))
         # display_env.step(
@@ -121,6 +146,8 @@ def play(args):
         #         :,
         #     ]
         # )
+        if is_transformer_policy:
+            horizon_start_indices = torch.where(dones)[0]
         all_done = torch.logical_or(dones, all_done)
         # print(f"{obs.shape=}")
         # print(f"{action.shape=}")
