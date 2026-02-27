@@ -160,12 +160,13 @@ def main(cfg: DictConfig):
             obs_dim=agent.obs_dim,
             action_dim=agent.action_dim,
             obs_hist_dim=agent.obs_hist_dim,
+            goal_obs_dim=agent.goal_obs_dim,
             horizon_len=cfg.algo.horizon_len,
             device=cfg.device,
         )
 
     logger.info(
-        f"Exploring randomly for {cfg.algo.warm_up * (cfg.algo.horizon_len if is_transformer_policy else 0)} steps."
+        f"Exploring randomly for {cfg.algo.warm_up * (cfg.algo.horizon_len if is_transformer_policy else 1)} steps."
     )
     trajectory, steps = agent.explore_env(env, cfg.algo.warm_up, random=True)
     if is_off_policy and trajectory is not None:
@@ -198,6 +199,7 @@ def main(cfg: DictConfig):
                 num_envs, dtype=torch.float32, device=cfg.device
             )
             obs, obs_hist = eval_env.reset()
+            obs = obs["observation"]
             if is_transformer_policy:
                 actions.clear()
                 # TODO(multi-env-horizon): a lot of this horizon and special action management code now has to be duplicated
@@ -254,6 +256,7 @@ def main(cfg: DictConfig):
                     action = actions.popleft()
                     target_horizon_lens -= 1
                 next_obs, reward, done, next_obs_hist, info = eval_env.step(action)
+                next_obs = next_obs["observation"]
                 current_returns += reward
                 current_lengths += 1
                 env_done_indices = torch.where(done)[0]

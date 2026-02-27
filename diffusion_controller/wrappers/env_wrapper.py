@@ -24,6 +24,9 @@ class EnvWrapper:
             self.env.observation_space["observation"].shape[1]
         )
         self.action_space = np.zeros(self.env.action_space.shape[1])
+        self.goal_observation_space = np.zeros(
+            self.env.observation_space["achieved_goal"].shape[1]
+        )
         self.successful_goals = np.zeros(self.env.num_envs)
         self.max_episode_length = env.spec.max_episode_steps
         self.device = torch.device(device)
@@ -31,7 +34,7 @@ class EnvWrapper:
     def reset(self):
         ob, _ = self.env.reset()
         ob_hist = self.observation_tracker.reset(ob["observation"])
-        return self.cast(ob["observation"], dtype=torch.float32), self.cast(
+        return self.cast(ob, dtype=torch.float32), self.cast(
             ob_hist, dtype=torch.float32
         ) if self.use_history else None
 
@@ -61,7 +64,7 @@ class EnvWrapper:
         if "successful_goals" in infos:
             self.successful_goals = infos["successful_goals"]
         return (
-            self.cast(next_observations["observation"], dtype=torch.float32),
+            self.cast(next_observations, dtype=torch.float32),
             self.cast(rewards),
             self.cast(dones).long(),
             self.cast(next_observations_history, dtype=torch.float32)
@@ -71,4 +74,8 @@ class EnvWrapper:
         )
 
     def cast(self, x, dtype=None):
+        if isinstance(x, dict):
+            return {
+                k: torch.tensor(v, dtype=dtype).to(self.device) for k, v in x.items()
+            }
         return torch.tensor(x, dtype=dtype).to(self.device)

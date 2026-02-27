@@ -10,7 +10,7 @@ gymnasium = "^0.29.1"
 hydra-core = "^1.2.0"
 loguru = ">=0.6.0"
 torch = "^2.0.0"
-ddiffpg = "0.1.0"
+ddiffpg = "0.2.0"
 
 [tool.poetry.groups.dev.dependencies]
 

@@ -44,6 +44,6 @@ v_max: 80
 num_atoms: 51
 
 cluster_threshold: null
-use_downsampling: True
+use_downsampling: False
 use_embedding: False
 embedding_dim: 5

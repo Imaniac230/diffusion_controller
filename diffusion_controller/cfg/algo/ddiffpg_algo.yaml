@@ -39,6 +39,6 @@ v_max: 80
 num_atoms: 51
 
 cluster_threshold: null
-use_downsampling: True
+use_downsampling: False
 use_embedding: False #TODO: integrate a separate env feature encoder net and adaptation module (as in RMA), which can then be used to generate the embeddings
 embedding_dim: 5

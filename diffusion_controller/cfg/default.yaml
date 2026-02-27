@@ -33,5 +33,5 @@ diffusion:
 intrinsic:
   type: "noveld" # 'rnd'
   normalize: False
-  pos_enc: True #TODO: decide if we should use a different encoding scheme for wheel velocities or disable encoding altogether
+  pos_enc: True
   L: 10

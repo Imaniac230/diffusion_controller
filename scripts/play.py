@@ -79,6 +79,7 @@ def play(args):
     actor = agent.actor
     normalizer = agent.obs_rms
     obs, obs_hist = env.reset()
+    obs = obs["observation"]
     display_env.reset()
 
     if is_transformer_policy:
@@ -137,6 +138,7 @@ def play(args):
             action = actions.popleft()
             target_horizon_lens -= 1
         obs, _, dones, obs_hist, _ = env.step(action)
+        obs = obs["observation"]
         # display_env.step(torch.tensor(env.env.action_space.sample()))
         # display_env.step(
         #     action[
@@ -160,7 +162,15 @@ def play(args):
                     "max episode length reached before all environments finished"
                 )
             all_done = torch.zeros_like(all_done)
+            if is_transformer_policy:
+                target_horizon_lens = (
+                    torch.ones_like(target_horizon_lens) * cfg.algo.target_horizon_len
+                )
+                horizon_start_indices = torch.arange(cfg.num_envs, device=cfg.device)
             i = 0
+            obs, obs_hist = env.reset()
+            obs = obs["observation"]
+            display_env.reset()
             input("Continue ...")
 
 
