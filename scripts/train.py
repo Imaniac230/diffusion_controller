@@ -208,7 +208,6 @@ def main(cfg: DictConfig):
                     torch.ones(num_envs).to(cfg.device) * cfg.algo.target_horizon_len
                 )
                 horizon_start_indices = torch.arange(num_envs, device=cfg.device)
-            # TODO: check how the trackers accumulate rewards - for each env independently or actually lose some data by shifting the buffers?
             for _ in range(max_step):  # run an episode
                 if cfg.algo.obs_norm:
                     action = actor(normalizer.normalize(obs), obs_hist)
@@ -308,7 +307,7 @@ def main(cfg: DictConfig):
                 else:
                     Q_dicts = agent.critic.state_dict()
                 save_model(
-                    path=f"models/model_{int(ret_mean)}.pth",
+                    path="models/model_best.pth",
                     actor=actor.state_dict(),
                     critic=Q_dicts,
                     rms=normalizer.get_states() if cfg.algo.obs_norm else None,

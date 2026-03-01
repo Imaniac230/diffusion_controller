@@ -56,7 +56,7 @@ class GoalScheduler:
         self._random_noise_scale = random_noise_scale
         self._successful_goals: int = 0
 
-        self._curriculum_schedule: Tuple[float, float, float] = (0.02, 0.2, 0.5)
+        self._curriculum_schedule: Tuple[float, float, float] = (0.5, 0.2, 0.02)
         self._curriculum_step: int = curriculum_goals // len(self._curriculum_schedule)
         self._use_curriculum: bool = use_curriculum and bool(self._curriculum_step)
         self._curriculum_target: int = self._curriculum_step
@@ -249,9 +249,8 @@ class GoalReachingEnv(object):
         else:
             self._success_steps = 0
             self._unsuccess_steps += 1
-            step_cost = self._step_cost_weight
-            # TODO: test what effect this will have on learning when the cost is gradually increased by an internal timestep
-            # step_cost = self._unsuccess_steps * self._step_cost_weight
+            step_cost = self._unsuccess_steps * self._step_cost_weight
+            # step_cost = self._step_cost_weight**self._unsuccess_steps
             goal_cost = cost * self._goal_cost_weight
             reward = -goal_cost - step_cost
             info = {
@@ -358,6 +357,9 @@ class GoalReachingEnv(object):
         self._goal_scheduler.new_goal(
             success=self._successful, add_random_noise=self._goal_add_random_noise
         )
+        self._unsuccess_steps = 0
+        self._success_steps = 0
+        self._successful = False
         return self.BASE_ENV.reset_model(self)
 
     def set_target_goal(self, goal: Union[np.ndarray, None] = None):
