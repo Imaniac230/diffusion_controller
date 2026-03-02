@@ -209,15 +209,6 @@ def main(cfg: DictConfig):
                 )
                 horizon_start_indices = torch.arange(num_envs, device=cfg.device)
             for _ in range(max_step):  # run an episode
-                if cfg.algo.obs_norm:
-                    action = actor(normalizer.normalize(obs), obs_hist)
-                else:
-                    if is_multimodal_policy:
-                        # add random embedding [zeros]
-                        obs = add_embedding(
-                            obs, torch.zeros(cfg.algo.embedding_dim, device=obs.device)
-                        )
-                    action = actor(obs, obs_hist).detach()
                 if is_transformer_policy:
                     target_horizon_start_indices = torch.where(
                         target_horizon_lens <= 0
@@ -227,6 +218,18 @@ def main(cfg: DictConfig):
                     ).unique()
                     if len(new_horizon_indices) != 0:
                         actions_bcp = deepcopy(actions)
+                        if cfg.algo.obs_norm:
+                            action = actor(normalizer.normalize(obs), obs_hist)
+                        else:
+                            if is_multimodal_policy:
+                                # add random embedding [zeros]
+                                obs = add_embedding(
+                                    obs,
+                                    torch.zeros(
+                                        cfg.algo.embedding_dim, device=obs.device
+                                    ),
+                                )
+                            action = actor(obs, obs_hist).detach()
 
                         # generate actions according to prediction type (as in diffusion_policy)
                         if cfg.algo.predict_only_future_actions:
@@ -254,6 +257,17 @@ def main(cfg: DictConfig):
                     assert len(actions) != 0
                     action = actions.popleft()
                     target_horizon_lens -= 1
+                else:
+                    if cfg.algo.obs_norm:
+                        action = actor(normalizer.normalize(obs), obs_hist)
+                    else:
+                        if is_multimodal_policy:
+                            # add random embedding [zeros]
+                            obs = add_embedding(
+                                obs,
+                                torch.zeros(cfg.algo.embedding_dim, device=obs.device),
+                            )
+                        action = actor(obs, obs_hist).detach()
                 next_obs, reward, done, next_obs_hist, info = eval_env.step(action)
                 next_obs = next_obs["observation"]
                 current_returns += reward
