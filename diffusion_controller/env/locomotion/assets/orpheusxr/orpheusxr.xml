@@ -62,10 +62,10 @@
     </body>
   </worldbody>
   <actuator>
-    <motor joint="front_left_wheel_joint" ctrlrange="-1 1" ctrllimited="true" gear="205" />
-    <motor joint="front_right_wheel_joint" ctrlrange="-1 1" ctrllimited="true" gear="205" />
-    <motor joint="rear_left_wheel_joint" ctrlrange="-1 1" ctrllimited="true" gear="205" />
-    <motor joint="rear_right_wheel_joint" ctrlrange="-1 1" ctrllimited="true" gear="205" />
+    <motor joint="front_left_wheel_joint" ctrlrange="-1 1" ctrllimited="true" gear="25" />
+    <motor joint="front_right_wheel_joint" ctrlrange="-1 1" ctrllimited="true" gear="25" />
+    <motor joint="rear_left_wheel_joint" ctrlrange="-1 1" ctrllimited="true" gear="25" />
+    <motor joint="rear_right_wheel_joint" ctrlrange="-1 1" ctrllimited="true" gear="25" />
     <!-- <velocity joint="front_left_wheel_joint" kv="10" />
     <velocity joint="front_right_wheel_joint" kv="10" />
     <velocity joint="rear_left_wheel_joint" kv="10" />

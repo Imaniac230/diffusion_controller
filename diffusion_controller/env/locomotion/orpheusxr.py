@@ -291,10 +291,9 @@ class OrpheusEnv(mujoco_env.MujocoEnv, utils.EzPickle):
         self._velocity_limit: Union[np.ndarray, None] = (
             self.model.actuator_gear[:, 0] - 5 if velocity_limit else None
         )
-        # self._velocity_controller_esum_saturation = (
-        #     self._velocity_limit if self._velocity_limit is not None else np.inf
-        # )
-        self._velocity_controller_esum_saturation = np.inf
+        self._velocity_controller_esum_saturation = (
+            self._velocity_limit if self._velocity_limit is not None else np.inf
+        )
         if self._velocity_limit is None:
             self.action_space = OrpheusUnboundedActionBox(
                 self.action_space,  # type: ignore
@@ -648,8 +647,6 @@ class OrpheusEnv(mujoco_env.MujocoEnv, utils.EzPickle):
     def position_xy(self):
         return self.data.qpos.flat.copy()[:2]
 
-    # TODO: always condition on full 6-DOF or constrain by physical robot kinematics?
-    # TODO: should this be a property if it is called from an external non-inheriting class?
     @property
     def velocity(self):
         velocity = self.data.qvel.flat.copy()[:6]
@@ -720,9 +717,9 @@ class OrpheusLocomotionEnv(goal_reaching_env.GoalReachingEnv, OrpheusEnv):  # ty
         self,
         xml_path: str = BASE_ENV.DEFAULT_XML_PATH,
         frame_skip: int = 5,
-        velocity_controller_kp: float = 0.1,
-        velocity_controller_ki: float = 0.01,
-        velocity_controller_kd: float = 0.001,
+        velocity_controller_kp: float = 1.5,
+        velocity_controller_ki: float = 0.02,
+        velocity_controller_kd: float = 0.03,
         healthy_reward_weight: float = 0.5,
         forward_reward_weight: float = 0.0,
         acc_reward_weight: float = 4.0,
@@ -753,7 +750,7 @@ class OrpheusLocomotionEnv(goal_reaching_env.GoalReachingEnv, OrpheusEnv):  # ty
         close_reward_weight: float = 2.0,
         success_reward_weight: float = 12.0,
         goal_cost_weight: float = 0.1,
-        step_cost_weight: float = 0.03,
+        step_cost_weight: float = 1.03,
         goal_norm_close_limit: float = 0.2,
         goal_norm_success_limit: float = 0.15,
         steps_until_success: int = 5,

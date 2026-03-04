@@ -34,11 +34,6 @@ def omnidirectional_goal_sampler(np_random) -> Tuple[np.ndarray, List[bool]]:
     )
 
 
-# TODO: Should we always schedule a new random goal immediately when a task is successful or set some minimum number of learning epochs before moving on to a new goal?
-# TODO: Should we wait until the same goal is in all vector env elements and only then sample a new one or keep sampling new goals independently in each one?
-#   - what effect will this have if we end up training on a batch of envs with different goals?
-
-
 class GoalScheduler:
     def __init__(
         self,
@@ -225,7 +220,7 @@ class GoalReachingEnv(object):
             reward = self._success_reward_weight * (1.0 - cost)
             info = {
                 "success": True,
-                "successful_goals": self._goal_scheduler.successful_goals + 1,
+                "successful_goals": self._goal_scheduler.successful_goals,
                 "reward_goal": reward,
                 "reward_step": 0,
             }
@@ -249,8 +244,8 @@ class GoalReachingEnv(object):
         else:
             self._success_steps = 0
             self._unsuccess_steps += 1
-            step_cost = self._unsuccess_steps * self._step_cost_weight
-            # step_cost = self._step_cost_weight**self._unsuccess_steps
+            # step_cost = self._unsuccess_steps * self._step_cost_weight
+            step_cost = self._step_cost_weight**self._unsuccess_steps
             goal_cost = cost * self._goal_cost_weight
             reward = -goal_cost - step_cost
             info = {
@@ -270,7 +265,7 @@ class GoalReachingEnv(object):
             reward = self._success_reward_weight
             info = {
                 "success": True,
-                "successful_goals": self._goal_scheduler.successful_goals + 1,
+                "successful_goals": self._goal_scheduler.successful_goals,
                 "reward_goal": reward,
             }
         else:
@@ -310,7 +305,8 @@ class GoalReachingEnv(object):
     def _get_obs(self, action):
         base_observations = self.BASE_ENV._get_obs(self, action)
 
-        # TODO(goal-direction): use a simple element diff or tune more for lin/ang velocity, or just pass the goal explicitly?
+        # TODO(goal-direction): using a simple goal diff as in original DDiffPG,
+        # check if there is any meaningful impact if we use the goal directly and use it like in HER.
         goal_direction = self._goal_scheduler.goal - self.achieved_goal
 
         if int(os.getenv("DEBUG", "0")) == 1:
