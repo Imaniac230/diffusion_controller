@@ -4,30 +4,38 @@ from gymnasium import spaces
 from typing import Tuple, List, Union
 
 
-def full_body_goal_sampler(np_random) -> Tuple[np.ndarray, List[bool]]:
-    angular = np_random.uniform(low=-2.0, high=2.0, size=3)
-    linear = np_random.uniform(low=-1.0, high=1.0, size=3)
+def full_body_goal_sampler(
+    np_random, max_linear: float = 1.0, max_angular: float = 2.0
+) -> Tuple[np.ndarray, List[bool]]:
+    angular = np_random.uniform(low=-max_angular, high=max_angular, size=3)
+    linear = np_random.uniform(low=-max_linear, high=max_linear, size=3)
     return (np.concatenate([linear, angular]), [True, True, True, True, True, True])
 
 
-def differential_goal_sampler(np_random) -> Tuple[np.ndarray, List[bool]]:
-    yaw_rate = np_random.uniform(low=-2.0, high=2.0)
-    x_velocity = np_random.uniform(low=-1.0, high=1.0)
+def differential_goal_sampler(
+    np_random, max_linear: float = 1.0, max_angular: float = 2.0
+) -> Tuple[np.ndarray, List[bool]]:
+    yaw_rate = np_random.uniform(low=-max_angular, high=max_angular)
+    x_velocity = np_random.uniform(low=-max_linear, high=max_linear)
     return (np.array([x_velocity, yaw_rate]), [True, False, False, False, False, True])
 
 
 def differential_curriculum_goal_sampler(
-    np_random, std=1.0
+    np_random, std: float = 1.0, max_linear: float = 1.0, max_angular: float = 2.0
 ) -> Tuple[np.ndarray, List[bool]]:
-    yaw_rate = np.clip(np_random.normal(loc=0.0, scale=2 * std), -2.0, 2.0)
-    x_velocity = np.clip(np_random.normal(loc=0.0, scale=std), -1.0, 1.0)
+    yaw_rate = np.clip(
+        np_random.normal(loc=0.0, scale=2 * std), -max_angular, max_angular
+    )
+    x_velocity = np.clip(np_random.normal(loc=0.0, scale=std), -max_linear, max_linear)
     return (np.array([x_velocity, yaw_rate]), [True, False, False, False, False, True])
 
 
-def omnidirectional_goal_sampler(np_random) -> Tuple[np.ndarray, List[bool]]:
-    yaw_rate = np_random.uniform(low=-2.0, high=2.0)
-    x_velocity = np_random.uniform(low=-1.0, high=1.0)
-    y_velocity = np_random.uniform(low=-1.0, high=1.0)
+def omnidirectional_goal_sampler(
+    np_random, max_linear: float = 1.0, max_angular: float = 2.0
+) -> Tuple[np.ndarray, List[bool]]:
+    yaw_rate = np_random.uniform(low=-max_angular, high=max_angular)
+    x_velocity = np_random.uniform(low=-max_linear, high=max_linear)
+    y_velocity = np_random.uniform(low=-max_linear, high=max_linear)
     return (
         np.array([x_velocity, y_velocity, yaw_rate]),
         [True, True, False, False, False, True],
@@ -40,6 +48,8 @@ class GoalScheduler:
         np_random,
         goal_sampler,
         curriculum_goal_sampler,
+        max_linear: float = 1.0,
+        max_angular: float = 2.0,
         random_noise_scale: float = 0.1,
         curriculum_goals: int = 60,
         use_curriculum: bool = False,
@@ -48,6 +58,8 @@ class GoalScheduler:
 
         self._goal_sampler = goal_sampler
         self._curriculum_goal_sampler = curriculum_goal_sampler
+        self._max_linear = max_linear
+        self._max_angular = max_angular
         self._random_noise_scale = random_noise_scale
         self._successful_goals: int = 0
 
@@ -60,10 +72,15 @@ class GoalScheduler:
         # NOTE: Initialize with a random goal from the given sampler
         if self._use_curriculum:
             self._goal, self._goal_mask = self._curriculum_goal_sampler(
-                self.np_random, self._curriculum_schedule[self._curriculum_idx]
+                self.np_random,
+                self._curriculum_schedule[self._curriculum_idx],
+                self._max_linear,
+                self._max_angular,
             )
         else:
-            self._goal, self._goal_mask = self._goal_sampler(self.np_random)
+            self._goal, self._goal_mask = self._goal_sampler(
+                self.np_random, self._max_linear, self._max_angular
+            )
 
     @property
     def goal(self) -> np.ndarray:
@@ -80,6 +97,10 @@ class GoalScheduler:
     @property
     def curriculum_schedule(self) -> Tuple[float, float, float]:
         return self._curriculum_schedule
+
+    @property
+    def limits(self) -> Tuple[float, float]:
+        return (self._max_linear, self._max_angular)
 
     def _step_curriculum(self):
         if self._use_curriculum:
@@ -108,10 +129,15 @@ class GoalScheduler:
                     "Curriculum sampling is enabled but index is out of bounds of current schedule."
                 )
                 self._goal, _ = self._curriculum_goal_sampler(
-                    self.np_random, self._curriculum_schedule[self._curriculum_idx]
+                    self.np_random,
+                    self._curriculum_schedule[self._curriculum_idx],
+                    self._max_linear,
+                    self._max_angular,
                 )
             else:
-                self._goal, _ = self._goal_sampler(self.np_random)
+                self._goal, _ = self._goal_sampler(
+                    self.np_random, self._max_linear, self._max_angular
+                )
         else:
             self._goal = goal
 
@@ -125,6 +151,8 @@ class GoalReachingEnv(object):
         self,
         goal_sampler,
         curriculum_goal_sampler,
+        goal_max_linear: float = 1.0,
+        goal_max_angular: float = 2.0,
         close_reward_weight: float = 10.0,
         success_reward_weight: float = 100.0,
         goal_cost_weight: float = 1.0,
@@ -156,6 +184,8 @@ class GoalReachingEnv(object):
             self.np_random,
             goal_sampler,
             curriculum_goal_sampler,
+            goal_max_linear,
+            goal_max_angular,
             goal_random_noise_scale,
             curriculum_goals,
             use_goal_curriculum,
@@ -208,6 +238,10 @@ class GoalReachingEnv(object):
     @property
     def goal_curriculum_schedule(self) -> List[float]:
         return list(self._goal_scheduler.curriculum_schedule)
+
+    @property
+    def goal_limits(self) -> Tuple[float, float]:
+        return self._goal_scheduler.limits
 
     def _get_rew_dense(self):
         cost = float(np.linalg.norm(self.achieved_goal - self._goal_scheduler.goal))

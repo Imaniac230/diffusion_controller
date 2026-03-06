@@ -24,6 +24,9 @@ env:
   reward_type: "dense"
   random_init: True
   goal_add_random_noise: True
+  goal_coverage_resolution: [201, 401]
+  goal_max_linear: 1.0
+  goal_max_angular: 2.0
 
 diffusion:
   diffusion_iter: 5

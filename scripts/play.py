@@ -25,7 +25,7 @@ def play(args):
 
     # rng = np.random.default_rng()
 
-    def goal(np_random=None):
+    def goal(np_random=None, max_linear: float = 1.0, max_angular: float = 2.0):
         return (np.array([1.0, 0.5]), [True, False, False, False, False, True])
 
     is_multimodal_policy = cfg.algo.name in ["DDiffPG", "DTDiffPG"]

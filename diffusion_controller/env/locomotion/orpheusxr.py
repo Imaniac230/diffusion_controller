@@ -684,6 +684,8 @@ class OrpheusLocomotionConfig:
     include_cfrc_ext_in_const: bool = False
     include_cfrc_int_in_cost: bool = False
     include_work_in_cost: bool = False
+    goal_max_linear: float = 0
+    goal_max_angular: float = 0
     close_reward_weight: float = 0
     success_reward_weight: float = 0
     goal_cost_weight: float = 0
@@ -747,6 +749,8 @@ class OrpheusLocomotionEnv(goal_reaching_env.GoalReachingEnv, OrpheusEnv):  # ty
         include_work_in_cost: bool = True,
         goal_sampler=goal_reaching_env.differential_goal_sampler,
         curriculum_goal_sampler=goal_reaching_env.differential_curriculum_goal_sampler,
+        goal_max_linear: float = 1.0,
+        goal_max_angular: float = 2.0,
         close_reward_weight: float = 2.0,
         success_reward_weight: float = 12.0,
         goal_cost_weight: float = 0.1,
@@ -800,6 +804,8 @@ class OrpheusLocomotionEnv(goal_reaching_env.GoalReachingEnv, OrpheusEnv):  # ty
             self,
             goal_sampler,
             curriculum_goal_sampler,
+            goal_max_linear=goal_max_linear,
+            goal_max_angular=goal_max_angular,
             close_reward_weight=close_reward_weight,
             success_reward_weight=success_reward_weight,
             goal_cost_weight=goal_cost_weight,
@@ -844,6 +850,8 @@ class OrpheusLocomotionEnv(goal_reaching_env.GoalReachingEnv, OrpheusEnv):  # ty
             include_cfrc_ext_in_const=include_cfrc_ext_in_const,
             include_cfrc_int_in_cost=include_cfrc_int_in_cost,
             include_work_in_cost=include_work_in_cost,
+            goal_max_linear=goal_max_linear,
+            goal_max_angular=goal_max_angular,
             close_reward_weight=close_reward_weight,
             success_reward_weight=success_reward_weight,
             goal_cost_weight=goal_cost_weight,

@@ -58,8 +58,16 @@ class EnvWrapper:
         successes = (
             torch.tensor(infos["success"]).to(self.device)
             if "success" in infos
-            else torch.zeros(terminated.shape).to(self.device)
+            else torch.zeros(terminated.shape).bool().to(self.device)
         )
+        # NOTE: Vector env will exclude infos from envs, which were terminated or truncated and instead place the
+        # corresponding infos in a 'final_info' element. If we want to still be able to differentiate between
+        # successful and failed terminations we must extract the corresponding infos from 'final_info'.
+        # DDiffPG simply let the episode truncate and only terminate when successful.
+        if np.any(terminated) and "final_info" in infos:
+            successes[infos["_final_info"]] = torch.tensor(
+                [info["success"] for info in infos["final_info"][infos["_final_info"]]]
+            ).to(self.device)
         info_ret = {"time_outs": timeouts, "success": successes}
         if "successful_goals" in infos:
             self.successful_goals = infos["successful_goals"]

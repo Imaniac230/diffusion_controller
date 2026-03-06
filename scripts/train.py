@@ -20,7 +20,7 @@ from ddiffpg.utils.common import (
     capture_keyboard_interrupt,
     Tracker,
 )
-from ddiffpg.utils.plot_util import plot_hierarchy
+from ddiffpg.utils.plot_util import plot_hierarchy, plot_goals
 from ddiffpg.utils.torch_util import add_embedding
 
 import diffusion_controller
@@ -82,7 +82,9 @@ def main(cfg: DictConfig):
     from typing import List, Tuple
     import numpy as np
 
-    def constant_goal_sampler(np_random) -> Tuple[np.ndarray, List[bool]]:
+    def constant_goal_sampler(
+        np_random, max_linear: float = 1.0, max_angular: float = 2.0
+    ) -> Tuple[np.ndarray, List[bool]]:
         return (
             np.array([0.8, 0.4]),
             [True, False, False, False, False, True],
@@ -94,6 +96,8 @@ def main(cfg: DictConfig):
         sparse_reward=cfg.env.reward_type == "sparse",
         random_init=cfg.env.random_init,
         goal_add_random_noise=cfg.env.goal_add_random_noise,
+        goal_max_linear=cfg.env.goal_max_linear,
+        goal_max_angular=cfg.env.goal_max_angular,
     )
     # NOTE: Vector env will automatically call reset() on terminated or truncated to each single underlying env.
     env = EnvWrapper(
@@ -103,6 +107,8 @@ def main(cfg: DictConfig):
             sparse_reward=cfg.env.reward_type == "sparse",
             random_init=cfg.env.random_init,
             goal_add_random_noise=cfg.env.goal_add_random_noise,
+            goal_max_linear=cfg.env.goal_max_linear,
+            goal_max_angular=cfg.env.goal_max_angular,
             num_envs=cfg.num_envs,
         ),
         observation_history_len=cfg.observation_history_len,
@@ -116,6 +122,8 @@ def main(cfg: DictConfig):
             sparse_reward=cfg.env.reward_type == "sparse",
             random_init=cfg.env.random_init,
             goal_add_random_noise=cfg.env.goal_add_random_noise,
+            goal_max_linear=cfg.env.goal_max_linear,
+            goal_max_angular=cfg.env.goal_max_angular,
             continuing_task=False,
             use_goal_curriculum=False,
             num_envs=cfg.eval_num_envs,
@@ -198,7 +206,10 @@ def main(cfg: DictConfig):
             current_lengths = torch.zeros(
                 num_envs, dtype=torch.float32, device=cfg.device
             )
+            desired_goals, achieved_goals = [], []
             obs, obs_hist = eval_env.reset()
+            desired_goals.append(obs["desired_goal"].cpu().numpy())
+            achieved_goals.append(obs["achieved_goal"].cpu().numpy())
             obs = obs["observation"]
             if is_transformer_policy:
                 actions.clear()
@@ -268,7 +279,9 @@ def main(cfg: DictConfig):
                                 torch.zeros(cfg.algo.embedding_dim, device=obs.device),
                             )
                         action = actor(obs, obs_hist).detach()
-                next_obs, reward, done, next_obs_hist, info = eval_env.step(action)
+                next_obs, reward, done, next_obs_hist, _ = eval_env.step(action)
+                desired_goals.append(next_obs["desired_goal"].cpu().numpy())
+                achieved_goals.append(next_obs["achieved_goal"].cpu().numpy())
                 next_obs = next_obs["observation"]
                 current_returns += reward
                 current_lengths += 1
@@ -287,7 +300,23 @@ def main(cfg: DictConfig):
             if ret_mean >= ret_max:
                 ret_max = ret_mean
 
+            if len(achieved_goals) != 0:
+                img = plot_goals(
+                    np.concatenate(desired_goals, axis=0),
+                    np.concatenate(achieved_goals, axis=0),
+                )
+                Image.fromarray(img).save("images/eval_map.png")
+
             if iter_t % (cfg.eval_freq * 5) == 0:
+                explore_img = agent.goal_tracker.plot_heatmap(
+                    agent.goal_tracker.exploration_mat, vmax=50
+                )
+                Image.fromarray(explore_img).save("images/goal_exploration_map.png")
+                cover_img = agent.goal_tracker.plot_heatmap(
+                    agent.goal_tracker.coverage_mat, vmax=2
+                )
+                Image.fromarray(cover_img).save("images/goal_coverage_map.png")
+
                 if is_multimodal_policy:
                     if agent.diffusion_buffer.plot is not None:
                         traj_list, clusters, Z = agent.diffusion_buffer.plot
@@ -310,7 +339,7 @@ def main(cfg: DictConfig):
                     embedding=agent.diffusion_buffer.embeddings
                     if is_multimodal_policy
                     else None,
-                    coverage=None,
+                    coverage=agent.goal_tracker.coverage_mat,
                 )
 
             if (ret_mean - checkpoint_target) > 5:
@@ -329,7 +358,7 @@ def main(cfg: DictConfig):
                     embedding=agent.diffusion_buffer.embeddings
                     if is_multimodal_policy
                     else None,
-                    coverage=None,
+                    coverage=agent.goal_tracker.coverage_mat,
                 )
                 checkpoint_target = ret_mean
 
