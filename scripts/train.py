@@ -22,6 +22,7 @@ from ddiffpg.utils.common import (
 )
 from ddiffpg.utils.plot_util import plot_hierarchy, plot_goals
 from ddiffpg.utils.torch_util import add_embedding
+from ddiffpg.utils.stats import visualize
 
 import diffusion_controller
 from diffusion_controller.wrappers.env_wrapper import EnvWrapper
@@ -379,6 +380,7 @@ def main(cfg: DictConfig):
                 for k, v in eval_info.items()
             }
             logger.info(f"{eval_info}")
+            visualize(stats_file)
 
         if is_multimodal_policy:
             trajectory, steps = agent.explore_env(
@@ -426,6 +428,7 @@ def main(cfg: DictConfig):
         if global_steps > cfg.max_step:
             break
 
+    visualize(stats_file)
     total_time = time.time() - start_time
     with open(time_file, "a") as f:
         f.write(f"train end: {datetime.datetime.now():%Y-%m-%d %H:%M:%S}\n")
