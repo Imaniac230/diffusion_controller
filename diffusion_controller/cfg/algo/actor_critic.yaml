@@ -1,8 +1,8 @@
 actor_lr: 0.0003
 critic_lr: 0.0005
 batch_size: 4096
-reward_scale: 1.
-max_grad_norm: 1.
+reward_scale: 1.0
+max_grad_norm: 1.0
 tracker_len: 500
 obs_norm: False
 value_norm: False

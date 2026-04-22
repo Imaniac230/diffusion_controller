@@ -31,8 +31,8 @@ class EnvWrapper:
         self.max_episode_length = env.spec.max_episode_steps
         self.device = torch.device(device)
 
-    def reset(self):
-        ob, _ = self.env.reset()
+    def reset(self, seed=None):
+        ob, _ = self.env.reset(seed=seed)
         ob_hist = self.observation_tracker.reset(ob["observation"])
         return self.cast(ob, dtype=torch.float32), self.cast(
             ob_hist, dtype=torch.float32

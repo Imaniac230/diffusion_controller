@@ -5,7 +5,7 @@ defaults:
 
 name: "TD3"
 horizon_len: 1
-memory_size: 1e6
+memory_size: 1e+6
 nstep: 1
 tau: 0.05
 gamma: 0.99
@@ -15,6 +15,7 @@ cri_class: DistributionalDoubleQ # [DistributionalDoubleQ, DoubleQ]
 
 update_times: 8
 no_tgt_actor: True
+policy_freq: 2
 
 noise:
   type: "mixed" # ['fixed', 'mixed']
