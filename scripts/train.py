@@ -144,7 +144,6 @@ def main(cfg: DictConfig):
     logger.info(f"Creating '{algo_name}' agent.")
     agent_class = load_class_from_path(algo_name, alg_name_to_path[algo_name])
     agent = agent_class(env=env, cfg=cfg)
-    # agent = torch.compile(agent)
 
     if cfg.artifact is not None:
         load_model(agent.actor, "actor", cfg)
