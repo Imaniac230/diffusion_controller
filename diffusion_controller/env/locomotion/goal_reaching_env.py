@@ -166,6 +166,7 @@ class GoalReachingEnv(object):
         sparse_reward: bool = False,
         continuing_task: bool = False,
         use_goal_curriculum: bool = False,
+        max_episode_steps: int = 100,
     ):
         assert self.BASE_ENV is not None, "Must be specified by child class."
 
@@ -179,6 +180,7 @@ class GoalReachingEnv(object):
         self._goal_add_random_noise = goal_add_random_noise
         self._sparse_reward = sparse_reward
         self._continuing_task = continuing_task
+        self._self_max_episode_steps = max_episode_steps
 
         self._goal_scheduler = GoalScheduler(
             self.np_random,
@@ -277,7 +279,9 @@ class GoalReachingEnv(object):
             }
         else:
             self._success_steps = 0
-            self._unsuccess_steps += 1
+            self._unsuccess_steps = min(
+                1 + self._unsuccess_steps, self._self_max_episode_steps * 2
+            )
             # step_cost = self._unsuccess_steps * self._step_cost_weight
             step_cost = self._step_cost_weight**self._unsuccess_steps
             goal_cost = cost * self._goal_cost_weight

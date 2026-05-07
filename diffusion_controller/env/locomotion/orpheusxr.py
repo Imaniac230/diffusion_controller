@@ -699,6 +699,7 @@ class OrpheusLocomotionConfig:
     sparse_reward: bool = False
     continuing_task: bool = False
     use_goal_curriculum: bool = False
+    max_episode_steps: int = 0
     goal_mask: Tuple[bool, bool, bool, bool, bool, bool] = (
         False,
         False,
@@ -764,6 +765,7 @@ class OrpheusLocomotionEnv(goal_reaching_env.GoalReachingEnv, OrpheusEnv):  # ty
         sparse_reward: bool = False,
         continuing_task: bool = False,
         use_goal_curriculum: bool = False,
+        max_episode_steps: int = 100,
         **kwargs,
     ):
         OrpheusEnv.__init__(
@@ -819,6 +821,7 @@ class OrpheusLocomotionEnv(goal_reaching_env.GoalReachingEnv, OrpheusEnv):  # ty
             sparse_reward=sparse_reward,
             continuing_task=continuing_task,
             use_goal_curriculum=use_goal_curriculum,
+            max_episode_steps=max_episode_steps,
         )
 
         self.cfg = OrpheusLocomotionConfig(
@@ -865,6 +868,7 @@ class OrpheusLocomotionEnv(goal_reaching_env.GoalReachingEnv, OrpheusEnv):  # ty
             sparse_reward=sparse_reward,
             continuing_task=continuing_task,
             use_goal_curriculum=use_goal_curriculum,
+            max_episode_steps=max_episode_steps,
             goal_mask=tuple(self.goal_mask),  # type: ignore
             goal_curriculum_schedule=tuple(self.goal_curriculum_schedule),  # type: ignore
         )
