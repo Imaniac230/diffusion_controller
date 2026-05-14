@@ -30,5 +30,5 @@ noise:
 distl: False
 # [v_min, v_max] should be chosen based on the range of cumulative reward expectation values in the env
 v_min: -10
-v_max: 80
+v_max: 120
 num_atoms: 51

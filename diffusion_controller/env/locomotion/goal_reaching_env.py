@@ -153,34 +153,42 @@ class GoalReachingEnv(object):
         curriculum_goal_sampler,
         goal_max_linear: float = 1.0,
         goal_max_angular: float = 2.0,
-        close_reward_weight: float = 10.0,
-        success_reward_weight: float = 100.0,
+        close_reward_max: float = 10.0,
+        goal_reward_weight: float = 1.0,
+        goal_reward_max: float = 100.0,
         goal_cost_weight: float = 1.0,
         step_cost_weight: float = 5e-3,
+        goal_cost_max: float = 10.0,
         goal_norm_close_limit: float = 0.2,
         goal_norm_success_limit: float = 0.15,
+        goal_norm_min_value: float = 1e-32,
         steps_until_success: int = 5,
         goal_random_noise_scale: float = 0.01,
         curriculum_goals: int = 60,
+        max_episode_steps: int = 100,
         goal_add_random_noise: bool = True,
         sparse_reward: bool = False,
         continuing_task: bool = False,
         use_goal_curriculum: bool = False,
-        max_episode_steps: int = 100,
+        piecewise_linear_reward: bool = True,
     ):
         assert self.BASE_ENV is not None, "Must be specified by child class."
 
-        self._close_reward_weight = close_reward_weight
-        self._success_reward_weight = success_reward_weight
+        self._close_reward_max = close_reward_max
+        self._goal_reward_weight = goal_reward_weight
+        self._goal_reward_max = goal_reward_max
         self._goal_cost_weight = goal_cost_weight
         self._step_cost_weight = step_cost_weight
+        self._goal_cost_max = goal_cost_max
         self._norm_close_limit = goal_norm_close_limit
         self._norm_success_limit = goal_norm_success_limit
+        self._norm_min_value = goal_norm_min_value
         self._steps_until_success = steps_until_success
+        self._self_max_episode_steps = max_episode_steps
         self._goal_add_random_noise = goal_add_random_noise
         self._sparse_reward = sparse_reward
         self._continuing_task = continuing_task
-        self._self_max_episode_steps = max_episode_steps
+        self._piecewise_linear_reward = piecewise_linear_reward
 
         self._goal_scheduler = GoalScheduler(
             self.np_random,
@@ -245,62 +253,63 @@ class GoalReachingEnv(object):
     def goal_limits(self) -> Tuple[float, float]:
         return self._goal_scheduler.limits
 
+    def goal_reward(self, cost) -> float:
+        return np.clip(
+            -np.log(
+                np.clip(cost - self._norm_success_limit, self._norm_min_value, None)
+            )
+            * self._goal_reward_weight,
+            -self._goal_cost_max,
+            self._goal_reward_max,
+        )
+
+    @property
+    def goal_cost(self) -> float:
+        return float(np.linalg.norm(self.achieved_goal - self._goal_scheduler.goal))
+
     def _get_rew_dense(self):
-        cost = float(np.linalg.norm(self.achieved_goal - self._goal_scheduler.goal))
+        cost = self.goal_cost
+        goal_reward = self.goal_reward(cost)
+        step_cost = 0.0
+        success = False
 
         if (cost <= self._norm_success_limit) and (
             self._success_steps >= self._steps_until_success
         ):
             self._unsuccess_steps = 0
             self._success_steps = 0
-            reward = self._success_reward_weight * (1.0 - cost)
-            info = {
-                "success": True,
-                "successful_goals": self._goal_scheduler.successful_goals,
-                "reward_goal": reward,
-                "reward_step": 0,
-            }
+            success = True
+            if self._piecewise_linear_reward:
+                goal_reward = self._goal_reward_max * (1.0 - cost)
         elif cost <= self._norm_success_limit:
             self._success_steps += 1
-            reward = self._success_reward_weight * (1.0 - cost)
-            info = {
-                "success": False,
-                "successful_goals": self._goal_scheduler.successful_goals,
-                "reward_goal": reward,
-                "reward_step": 0,
-            }
+            if self._piecewise_linear_reward:
+                goal_reward = self._goal_reward_max * (1.0 - cost)
         elif cost <= self._norm_close_limit:
-            reward = self._close_reward_weight * (1.0 - cost)
-            info = {
-                "success": False,
-                "successful_goals": self._goal_scheduler.successful_goals,
-                "reward_goal": reward,
-                "reward_step": 0,
-            }
+            if self._piecewise_linear_reward:
+                goal_reward = self._close_reward_max * (1.0 - cost)
         else:
             self._success_steps = 0
             self._unsuccess_steps = min(
                 1 + self._unsuccess_steps, self._self_max_episode_steps * 2
             )
-            # step_cost = self._unsuccess_steps * self._step_cost_weight
             step_cost = self._step_cost_weight**self._unsuccess_steps
-            goal_cost = cost * self._goal_cost_weight
-            reward = -goal_cost - step_cost
-            info = {
-                "success": False,
-                "successful_goals": self._goal_scheduler.successful_goals,
-                "reward_goal": -goal_cost,
-                "reward_step": -step_cost,
-            }
+            if self._piecewise_linear_reward:
+                goal_reward = -cost * self._goal_cost_weight
+
+        reward = goal_reward - step_cost
+        info = {
+            "success": success,
+            "successful_goals": self._goal_scheduler.successful_goals,
+            "reward_goal": goal_reward,
+            "reward_step": -step_cost,
+        }
 
         return reward, info
 
     def _get_rew_sparse(self):
-        if (
-            np.linalg.norm(self.achieved_goal - self._goal_scheduler.goal)
-            <= self._norm_success_limit
-        ):
-            reward = self._success_reward_weight
+        if self.goal_cost <= self._norm_success_limit:
+            reward = self._goal_reward_max
             info = {
                 "success": True,
                 "successful_goals": self._goal_scheduler.successful_goals,

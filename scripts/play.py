@@ -26,7 +26,10 @@ def play(args):
     # rng = np.random.default_rng()
 
     def goal(np_random=None, max_linear: float = 1.0, max_angular: float = 2.0):
-        return (np.array([1.0, 0.5]), [True, False, False, False, False, True])
+        return (
+            np.array([args.linear, args.angular]),
+            [True, False, False, False, False, True],
+        )
 
     is_multimodal_policy = cfg.algo.name in ["DDiffPG", "DTDiffPG"]
     is_transformer_policy = cfg.algo.name in ["DTDiffPG", "TDIPO"]
@@ -190,6 +193,8 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--path", type=str, required=True)
     parser.add_argument("--num-envs", type=int, default=None)
+    parser.add_argument("--linear", type=float, default=1.0)
+    parser.add_argument("--angular", type=float, default=2.0)
     args = parser.parse_args()
 
     play(args)

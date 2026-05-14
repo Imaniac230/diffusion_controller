@@ -145,9 +145,9 @@ class OrpheusEnv(mujoco_env.MujocoEnv, utils.EzPickle):
         healthy_reward_weight: float = 1.0,
         forward_reward_weight: float = 1.0,
         acc_reward_weight: float = 3.0,
-        acc_step_reward_weight: float = 3.0,
+        acc_reward_max: float = 3.0,
         unhealthy_cost_weight: float = 0.0,
-        acc_cost_weight: float = 0.0,
+        acc_cost_max: float = 0.0,
         ctrl_cost_weight: float = 0.5,
         contact_cost_weight: float = 5e-4,
         interaction_cost_weight: float = 5e-4,
@@ -178,9 +178,9 @@ class OrpheusEnv(mujoco_env.MujocoEnv, utils.EzPickle):
             healthy_reward_weight,
             forward_reward_weight,
             acc_reward_weight,
-            acc_step_reward_weight,
+            acc_reward_max,
             unhealthy_cost_weight,
-            acc_cost_weight,
+            acc_cost_max,
             ctrl_cost_weight,
             contact_cost_weight,
             interaction_cost_weight,
@@ -214,9 +214,9 @@ class OrpheusEnv(mujoco_env.MujocoEnv, utils.EzPickle):
         self._healthy_reward_weight = healthy_reward_weight
         self._forward_reward_weight = forward_reward_weight
         self._acc_reward_weight = acc_reward_weight
-        self._acc_step_reward_weight = acc_step_reward_weight
+        self._acc_reward_max = acc_reward_max
         self._unhealthy_cost_weight = unhealthy_cost_weight
-        self._acc_cost_weight = acc_cost_weight
+        self._acc_cost_max = acc_cost_max
         self._ctrl_cost_weight = ctrl_cost_weight
         self._contact_cost_weight = contact_cost_weight
         self._interaction_cost_weight = interaction_cost_weight
@@ -308,10 +308,10 @@ class OrpheusEnv(mujoco_env.MujocoEnv, utils.EzPickle):
     @property
     def acceleration_reward(self) -> float:
         return np.clip(
-            4 * self._acc_step_reward_weight
+            4 * self._acc_reward_weight
             - np.log(np.square(self.data.qacc.flat.copy()[-4:])).sum(),
-            -self._acc_cost_weight,
-            self._acc_reward_weight,
+            -self._acc_cost_max,
+            self._acc_reward_max,
         )
 
     @property
@@ -353,7 +353,7 @@ class OrpheusEnv(mujoco_env.MujocoEnv, utils.EzPickle):
 
     def work_cost(self, last_wheel_angles: np.ndarray) -> float:
         return (
-            np.abs(
+            np.square(
                 self.data.qfrc_actuator.flat.copy()[6:].T
                 @ (self.data.qpos.flat.copy()[-4:] - last_wheel_angles)
             )
@@ -662,9 +662,9 @@ class OrpheusLocomotionConfig:
     healthy_reward_weight: float = 0
     forward_reward_weight: float = 0
     acc_reward_weight: float = 0
-    acc_step_reward_weight: float = 0
+    acc_reward_max: float = 0
     unhealthy_cost_weight: float = 0
-    acc_cost_weight: float = 0
+    acc_cost_max: float = 0
     ctrl_cost_weight: float = 0
     contact_cost_weight: float = 0
     interaction_cost_weight: float = 0
@@ -686,20 +686,24 @@ class OrpheusLocomotionConfig:
     include_work_in_cost: bool = False
     goal_max_linear: float = 0
     goal_max_angular: float = 0
-    close_reward_weight: float = 0
-    success_reward_weight: float = 0
+    close_reward_max: float = 0
+    goal_reward_weight: float = 0
+    goal_reward_max: float = 0
     goal_cost_weight: float = 0
     step_cost_weight: float = 0
+    goal_cost_max: float = 0
     goal_norm_close_limit: float = 0
     goal_norm_success_limit: float = 0
+    goal_norm_min_value: float = 0
     steps_until_success: int = 0
     goal_random_noise_scale: float = 0
     curriculum_goals: int = 0
+    max_episode_steps: int = 0
     goal_add_random_noise: bool = False
     sparse_reward: bool = False
     continuing_task: bool = False
     use_goal_curriculum: bool = False
-    max_episode_steps: int = 0
+    piecewise_linear_reward: bool = False
     goal_mask: Tuple[bool, bool, bool, bool, bool, bool] = (
         False,
         False,
@@ -725,14 +729,14 @@ class OrpheusLocomotionEnv(goal_reaching_env.GoalReachingEnv, OrpheusEnv):  # ty
         velocity_controller_kd: float = 0.03,
         healthy_reward_weight: float = 0.5,
         forward_reward_weight: float = 0.0,
-        acc_reward_weight: float = 4.0,
-        acc_step_reward_weight: float = 4.5,
+        acc_reward_weight: float = 4.5,
+        acc_reward_max: float = 5.0,
         unhealthy_cost_weight: float = 10.0,
-        acc_cost_weight: float = 0.2,
-        ctrl_cost_weight: float = 0.1,
+        acc_cost_max: float = float("inf"),
+        ctrl_cost_weight: float = 0.5,
         contact_cost_weight: float = 0.0025,
         interaction_cost_weight: float = 0.0025,
-        work_cost_weight: float = 0.02,
+        work_cost_weight: float = 0.0006,
         healthy_angle_range: Tuple[float, float] = (-0.785, 0.785),
         ctrl_torque_range: Tuple[float, float] = (-1.0, 1.0),
         contact_force_range: Tuple[float, float] = (-1.0, 1.0),
@@ -752,20 +756,24 @@ class OrpheusLocomotionEnv(goal_reaching_env.GoalReachingEnv, OrpheusEnv):  # ty
         curriculum_goal_sampler=goal_reaching_env.differential_curriculum_goal_sampler,
         goal_max_linear: float = 1.0,
         goal_max_angular: float = 2.0,
-        close_reward_weight: float = 2.0,
-        success_reward_weight: float = 12.0,
+        close_reward_max: float = 4.0,
+        goal_reward_weight: float = 1.4,
+        goal_reward_max: float = 24.0,
         goal_cost_weight: float = 0.1,
         step_cost_weight: float = 1.03,
+        goal_cost_max: float = float("inf"),
         goal_norm_close_limit: float = 0.2,
-        goal_norm_success_limit: float = 0.15,
+        goal_norm_success_limit: float = 0.04,
+        goal_norm_min_value: float = 1e-32,
         steps_until_success: int = 5,
         goal_random_noise_scale: float = 0.01,
         curriculum_goals: int = 60,
+        max_episode_steps: int = 100,
         goal_add_random_noise: bool = True,
         sparse_reward: bool = False,
         continuing_task: bool = False,
         use_goal_curriculum: bool = False,
-        max_episode_steps: int = 100,
+        piecewise_linear_reward: bool = False,
         **kwargs,
     ):
         OrpheusEnv.__init__(
@@ -778,9 +786,9 @@ class OrpheusLocomotionEnv(goal_reaching_env.GoalReachingEnv, OrpheusEnv):  # ty
             healthy_reward_weight=healthy_reward_weight,
             forward_reward_weight=forward_reward_weight,
             acc_reward_weight=acc_reward_weight,
-            acc_step_reward_weight=acc_step_reward_weight,
+            acc_reward_max=acc_reward_max,
             unhealthy_cost_weight=unhealthy_cost_weight,
-            acc_cost_weight=acc_cost_weight,
+            acc_cost_max=acc_cost_max,
             ctrl_cost_weight=ctrl_cost_weight,
             contact_cost_weight=contact_cost_weight,
             interaction_cost_weight=interaction_cost_weight,
@@ -808,20 +816,24 @@ class OrpheusLocomotionEnv(goal_reaching_env.GoalReachingEnv, OrpheusEnv):  # ty
             curriculum_goal_sampler,
             goal_max_linear=goal_max_linear,
             goal_max_angular=goal_max_angular,
-            close_reward_weight=close_reward_weight,
-            success_reward_weight=success_reward_weight,
+            close_reward_max=close_reward_max,
+            goal_reward_weight=goal_reward_weight,
+            goal_reward_max=goal_reward_max,
             goal_cost_weight=goal_cost_weight,
             step_cost_weight=step_cost_weight,
+            goal_cost_max=goal_cost_max,
             goal_norm_close_limit=goal_norm_close_limit,
             goal_norm_success_limit=goal_norm_success_limit,
+            goal_norm_min_value=goal_norm_min_value,
             steps_until_success=steps_until_success,
             goal_random_noise_scale=goal_random_noise_scale,
             curriculum_goals=curriculum_goals,
+            max_episode_steps=max_episode_steps,
             goal_add_random_noise=goal_add_random_noise,
             sparse_reward=sparse_reward,
             continuing_task=continuing_task,
             use_goal_curriculum=use_goal_curriculum,
-            max_episode_steps=max_episode_steps,
+            piecewise_linear_reward=piecewise_linear_reward,
         )
 
         self.cfg = OrpheusLocomotionConfig(
@@ -831,9 +843,9 @@ class OrpheusLocomotionEnv(goal_reaching_env.GoalReachingEnv, OrpheusEnv):  # ty
             healthy_reward_weight=healthy_reward_weight,
             forward_reward_weight=forward_reward_weight,
             acc_reward_weight=acc_reward_weight,
-            acc_step_reward_weight=acc_step_reward_weight,
+            acc_reward_max=acc_reward_max,
             unhealthy_cost_weight=unhealthy_cost_weight,
-            acc_cost_weight=acc_cost_weight,
+            acc_cost_max=acc_cost_max,
             ctrl_cost_weight=ctrl_cost_weight,
             contact_cost_weight=contact_cost_weight,
             interaction_cost_weight=interaction_cost_weight,
@@ -855,20 +867,24 @@ class OrpheusLocomotionEnv(goal_reaching_env.GoalReachingEnv, OrpheusEnv):  # ty
             include_work_in_cost=include_work_in_cost,
             goal_max_linear=goal_max_linear,
             goal_max_angular=goal_max_angular,
-            close_reward_weight=close_reward_weight,
-            success_reward_weight=success_reward_weight,
+            close_reward_max=close_reward_max,
+            goal_reward_weight=goal_reward_weight,
+            goal_reward_max=goal_reward_max,
             goal_cost_weight=goal_cost_weight,
             step_cost_weight=step_cost_weight,
+            goal_cost_max=goal_cost_max,
             goal_norm_close_limit=goal_norm_close_limit,
             goal_norm_success_limit=goal_norm_success_limit,
+            goal_norm_min_value=goal_norm_min_value,
             steps_until_success=steps_until_success,
             goal_random_noise_scale=goal_random_noise_scale,
             curriculum_goals=curriculum_goals,
+            max_episode_steps=max_episode_steps,
             goal_add_random_noise=goal_add_random_noise,
             sparse_reward=sparse_reward,
             continuing_task=continuing_task,
             use_goal_curriculum=use_goal_curriculum,
-            max_episode_steps=max_episode_steps,
+            piecewise_linear_reward=piecewise_linear_reward,
             goal_mask=tuple(self.goal_mask),  # type: ignore
             goal_curriculum_schedule=tuple(self.goal_curriculum_schedule),  # type: ignore
         )

@@ -304,6 +304,8 @@ def main(cfg: DictConfig):
                 img = plot_goals(
                     np.concatenate(desired_goals, axis=0),
                     np.concatenate(achieved_goals, axis=0),
+                    x_lim=(-cfg.env.goal_max_linear, cfg.env.goal_max_linear),
+                    y_lim=(-cfg.env.goal_max_angular, cfg.env.goal_max_angular),
                 )
                 Image.fromarray(img).save("images/eval_map.png")
 
