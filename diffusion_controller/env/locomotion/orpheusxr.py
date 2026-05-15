@@ -763,7 +763,7 @@ class OrpheusLocomotionEnv(goal_reaching_env.GoalReachingEnv, OrpheusEnv):  # ty
         step_cost_weight: float = 1.03,
         goal_cost_max: float = float("inf"),
         goal_norm_close_limit: float = 0.2,
-        goal_norm_success_limit: float = 0.04,
+        goal_norm_success_limit: float = 0.05,
         goal_norm_min_value: float = 1e-32,
         steps_until_success: int = 5,
         goal_random_noise_scale: float = 0.01,
