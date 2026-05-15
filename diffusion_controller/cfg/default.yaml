@@ -23,8 +23,9 @@ env:
   name: "OrpheusLocomotion-v0"
   reward_type: "dense"
   random_init: True
+  random_terrain_reset: True
   goal_add_random_noise: True
-  goal_coverage_resolution: [ 201, 401 ]
+  goal_coverage_resolution: [201, 401]
   goal_max_linear: 1.0
   goal_max_angular: 2.0
 

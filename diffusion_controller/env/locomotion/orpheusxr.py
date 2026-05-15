@@ -1,8 +1,8 @@
 import os
 import numpy as np
 import xml.etree.ElementTree as ET
-from numpy.random._generator import Generator as Generator
 from scipy.spatial.transform import Rotation as R
+from scipy.ndimage import gaussian_filter
 from typing import Union, Tuple
 from dataclasses import dataclass
 
@@ -156,11 +156,14 @@ class OrpheusEnv(mujoco_env.MujocoEnv, utils.EzPickle):
         ctrl_torque_range: Tuple[float, float] = (-1.0, 1.0),
         contact_force_range: Tuple[float, float] = (-1.0, 1.0),
         interaction_force_range: Tuple[float, float] = (-1.0, 1.0),
+        terrain_height_range: Tuple[float, float] = (0.0, 10.0),
         reset_noise_scale: float = 0.1,
         constrained_action_sample_percent: float = 0.2,
+        flat_spawn_radius: float = 5.0,
         velocity_limit: bool = True,
         non_zero_reset: bool = False,
         random_init: bool = False,
+        random_terrain_reset: bool = False,
         exclude_current_position_from_observation: bool = True,
         exclude_current_velocity_from_observation: bool = True,
         include_action_in_observation: bool = True,
@@ -175,6 +178,7 @@ class OrpheusEnv(mujoco_env.MujocoEnv, utils.EzPickle):
             frame_skip,
             velocity_controller_kp,
             velocity_controller_ki,
+            velocity_controller_kd,
             healthy_reward_weight,
             forward_reward_weight,
             acc_reward_weight,
@@ -189,11 +193,14 @@ class OrpheusEnv(mujoco_env.MujocoEnv, utils.EzPickle):
             ctrl_torque_range,
             contact_force_range,
             interaction_force_range,
+            terrain_height_range,
             reset_noise_scale,
             constrained_action_sample_percent,
+            flat_spawn_radius,
             velocity_limit,
             non_zero_reset,
             random_init,
+            random_terrain_reset,
             exclude_current_position_from_observation,
             exclude_current_velocity_from_observation,
             include_action_in_observation,
@@ -226,11 +233,14 @@ class OrpheusEnv(mujoco_env.MujocoEnv, utils.EzPickle):
         self._ctrl_torque_range = ctrl_torque_range
         self._contact_force_range = contact_force_range
         self._interaction_force_range = interaction_force_range
+        self._terrain_height_range = terrain_height_range
         self._reset_noise_scale = reset_noise_scale
         self._constrained_action_sample_percent = constrained_action_sample_percent
+        self._flat_spawn_radius = flat_spawn_radius
 
         self._non_zero_reset = non_zero_reset
         self._random_init = random_init
+        self._random_terrain_reset = random_terrain_reset
         self._exclude_current_position_from_observation = (
             exclude_current_position_from_observation
         )
@@ -258,15 +268,12 @@ class OrpheusEnv(mujoco_env.MujocoEnv, utils.EzPickle):
             xml_path,
             frame_skip,
             observation_space=observation_space,
+            # NOTE: Setting the lookat point doesn't appear to have any effect on the position.
+            default_camera_config={"distance": 3 * self._terrain_height_range[1]},
             **kwargs,
         )
 
-        # TODO(env-random-init): implement random initialization and decide which parameters should be randomized
-        # friction, solimpedance, ...
-        # DeprecationWarning: Conversion of an array with ndim > 0 to a scalar is deprecated, and will error in future. Ensure you extract a single element from your array before performing this operation. (Deprecated NumPy 1.25.)
-        # field = np.zeros((int(self.model.hfield_nrow), int(self.model.hfield_ncol)))
-        # field[200][210] = 0.1
-        # self.model.hfield_data = field.flat[:]
+        self._terrain_configured: bool = False
 
         self._qpos_start_idx = 0 + (2 * int(exclude_current_position_from_observation))
         # NOTE: Always exclude Z-coordinate of base, full quaternion orientation of base, and angular orientations of wheels.
@@ -514,6 +521,9 @@ class OrpheusEnv(mujoco_env.MujocoEnv, utils.EzPickle):
         return reward, reward_info
 
     def reset_model(self):
+        if not self._terrain_configured or self._random_terrain_reset:
+            self.reset_terrain()
+
         qpos = self.init_qpos.copy()
         qvel = self.init_qvel.copy()
         if self._random_init:
@@ -530,9 +540,49 @@ class OrpheusEnv(mujoco_env.MujocoEnv, utils.EzPickle):
         #     reset_location = self._get_reset_location()
         #     qpos[:2] = reset_location
 
+        qpos[2] += self._hfield_z_pos_offset * 1.05
+
         self.set_state(qpos, qvel)
 
         return self._get_obs(np.zeros(self.action_space.shape))
+
+    def reset_terrain(self):
+        # TODO(env-random-init): implement random initialization and decide which parameters should be randomized
+        # friction, solimpedance, ...
+
+        # create a random height field
+        nrow = int(self.model.hfield_nrow[0])
+        ncol = int(self.model.hfield_ncol[0])
+        height = self.np_random.uniform(
+            low=self._terrain_height_range[0], high=self._terrain_height_range[1]
+        )
+        feature_size = self.np_random.uniform(
+            low=self._terrain_height_range[1], high=(min(nrow, ncol) / 10) + 1
+        )
+        field = gaussian_filter(
+            self.np_random.standard_normal(size=(nrow, ncol)), sigma=feature_size
+        ).astype(np.float32)
+        # smoothly blend in the origin
+        if self._flat_spawn_radius:
+            y_idx, x_idx = np.ogrid[:nrow, :ncol]
+            dist_field = np.sqrt(
+                (y_idx - (nrow // 2)) ** 2 + (x_idx - (ncol // 2)) ** 2
+            )
+            origin_taper = (dist_field - self._flat_spawn_radius) / max(
+                feature_size, self._flat_spawn_radius
+            )
+            field *= 0.5 * (1.0 - np.cos(np.pi * np.clip(origin_taper, 0.0, 1.0)))
+        # normalize to the range [0 1]
+        field -= field.min()
+        field /= field.max()
+        self._hfield_z_pos_offset: float = field[nrow // 2, ncol // 2] * height
+        self.model.hfield_size[0, 2] = height
+        self.model.hfield_data = field.flat[:]
+        self._terrain_configured = True
+        if self.render_mode == "human" and self.mujoco_renderer.viewer is not None:
+            import mujoco
+
+            mujoco.mjr_uploadHField(self.model, self.mujoco_renderer.viewer.con, 0)
 
     def print_mujoco_data(self):
         # https://github.com/google-deepmind/mujoco/blob/85e9cff0c11cda8d962e13bffe127e088a9b3010/include/mujoco/mjdata.h#L480
@@ -635,14 +685,6 @@ class OrpheusEnv(mujoco_env.MujocoEnv, utils.EzPickle):
 
         print()
 
-    def viewer_setup(self):
-        self.viewer.cam.distance = self.model.stat.extent * 1.5
-        self.viewer.cam.elevation = -90
-        self.viewer.cam.trackbodyid = -1
-        # self.viewer.cam.lookat[0] += 0.5
-        # self.viewer.cam.lookat[1] += 0.5
-        # print(self.viewer.cam.lookat[3])
-
     @property
     def position_xy(self):
         return self.data.qpos.flat.copy()[:2]
@@ -673,11 +715,14 @@ class OrpheusLocomotionConfig:
     ctrl_torque_range: Tuple[float, float] = (0, 0)
     contact_force_range: Tuple[float, float] = (0, 0)
     interaction_force_range: Tuple[float, float] = (0, 0)
+    terrain_height_range: Tuple[float, float] = (0, 0)
     reset_noise_scale: float = 0
     constrained_action_sample_percent: float = 0
+    flat_spawn_radius: float = 0
     velocity_limit: bool = False
     non_zero_reset: bool = False
     random_init: bool = False
+    random_terrain_reset: bool = False
     exclude_current_position_from_observation: bool = False
     exclude_current_velocity_from_observation: bool = False
     include_action_in_observation: bool = False
@@ -737,15 +782,18 @@ class OrpheusLocomotionEnv(goal_reaching_env.GoalReachingEnv, OrpheusEnv):  # ty
         contact_cost_weight: float = 0.0025,
         interaction_cost_weight: float = 0.0025,
         work_cost_weight: float = 0.0006,
-        healthy_angle_range: Tuple[float, float] = (-0.785, 0.785),
+        healthy_angle_range: Tuple[float, float] = (-np.pi / 2, np.pi / 2),
         ctrl_torque_range: Tuple[float, float] = (-1.0, 1.0),
         contact_force_range: Tuple[float, float] = (-1.0, 1.0),
         interaction_force_range: Tuple[float, float] = (-1.0, 1.0),
+        terrain_height_range: Tuple[float, float] = (0.0, 10.0),
         reset_noise_scale: float = 0.01,
         constrained_action_sample_percent: float = 0.0,
+        flat_spawn_radius: float = 0.0,
         velocity_limit: bool = True,
         non_zero_reset: bool = False,
         random_init: bool = False,
+        random_terrain_reset: bool = True,
         exclude_current_position_from_observation: bool = True,
         exclude_current_velocity_from_observation: bool = True,
         include_action_in_observation: bool = True,
@@ -797,11 +845,14 @@ class OrpheusLocomotionEnv(goal_reaching_env.GoalReachingEnv, OrpheusEnv):  # ty
             ctrl_torque_range=ctrl_torque_range,
             contact_force_range=contact_force_range,
             interaction_force_range=interaction_force_range,
+            terrain_height_range=terrain_height_range,
             reset_noise_scale=reset_noise_scale,
             constrained_action_sample_percent=constrained_action_sample_percent,
+            flat_spawn_radius=flat_spawn_radius,
             velocity_limit=velocity_limit,
             non_zero_reset=non_zero_reset,
             random_init=random_init,
+            random_terrain_reset=random_terrain_reset,
             exclude_current_position_from_observation=exclude_current_position_from_observation,
             exclude_current_velocity_from_observation=exclude_current_velocity_from_observation,
             include_action_in_observation=include_action_in_observation,
@@ -854,11 +905,14 @@ class OrpheusLocomotionEnv(goal_reaching_env.GoalReachingEnv, OrpheusEnv):  # ty
             ctrl_torque_range=ctrl_torque_range,
             contact_force_range=contact_force_range,
             interaction_force_range=interaction_force_range,
+            terrain_height_range=terrain_height_range,
             reset_noise_scale=reset_noise_scale,
             constrained_action_sample_percent=constrained_action_sample_percent,
+            flat_spawn_radius=flat_spawn_radius,
             velocity_limit=velocity_limit,
             non_zero_reset=non_zero_reset,
             random_init=random_init,
+            random_terrain_reset=random_terrain_reset,
             exclude_current_position_from_observation=exclude_current_position_from_observation,
             exclude_current_velocity_from_observation=exclude_current_velocity_from_observation,
             include_action_in_observation=include_action_in_observation,
