@@ -6,7 +6,7 @@ defaults:
 
 name: "TDIPO"
 horizon_len: 8
-target_horizon_len: 2
+target_horizon_len: 4
 memory_size: 1e+6
 nstep: 1
 tau: 0.05

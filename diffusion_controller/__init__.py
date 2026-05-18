@@ -34,7 +34,6 @@ for task in ["Locomotion"]:
             entry_point=f"diffusion_controller.env.locomotion.orpheusxr:Orpheus{task}Env",
             kwargs={
                 "sparse_reward": reward_type == "sparse",
-                "velocity_limit": True,
                 "random_init": False,
                 "random_terrain_reset": False,
                 "goal_add_random_noise": False,

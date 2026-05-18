@@ -147,6 +147,7 @@ class OrpheusEnv(mujoco_env.MujocoEnv, utils.EzPickle):
         acc_reward_weight: float = 3.0,
         acc_reward_max: float = 3.0,
         unhealthy_cost_weight: float = 0.0,
+        acc_cost_weight: float = 0.5,
         acc_cost_max: float = 0.0,
         ctrl_cost_weight: float = 0.5,
         contact_cost_weight: float = 5e-4,
@@ -160,7 +161,8 @@ class OrpheusEnv(mujoco_env.MujocoEnv, utils.EzPickle):
         reset_noise_scale: float = 0.1,
         constrained_action_sample_percent: float = 0.2,
         flat_spawn_radius: float = 5.0,
-        velocity_limit: bool = True,
+        velocity_limit: float = 20.0,
+        velocity_ramp_step: float = 1.57,
         non_zero_reset: bool = False,
         random_init: bool = False,
         random_terrain_reset: bool = False,
@@ -184,6 +186,7 @@ class OrpheusEnv(mujoco_env.MujocoEnv, utils.EzPickle):
             acc_reward_weight,
             acc_reward_max,
             unhealthy_cost_weight,
+            acc_cost_weight,
             acc_cost_max,
             ctrl_cost_weight,
             contact_cost_weight,
@@ -198,6 +201,7 @@ class OrpheusEnv(mujoco_env.MujocoEnv, utils.EzPickle):
             constrained_action_sample_percent,
             flat_spawn_radius,
             velocity_limit,
+            velocity_ramp_step,
             non_zero_reset,
             random_init,
             random_terrain_reset,
@@ -223,6 +227,7 @@ class OrpheusEnv(mujoco_env.MujocoEnv, utils.EzPickle):
         self._acc_reward_weight = acc_reward_weight
         self._acc_reward_max = acc_reward_max
         self._unhealthy_cost_weight = unhealthy_cost_weight
+        self._acc_cost_weight = acc_cost_weight
         self._acc_cost_max = acc_cost_max
         self._ctrl_cost_weight = ctrl_cost_weight
         self._contact_cost_weight = contact_cost_weight
@@ -293,10 +298,13 @@ class OrpheusEnv(mujoco_env.MujocoEnv, utils.EzPickle):
             self.observation_structure["action"] = self.action_space.shape[0]
         assert num_obs == sum(v for _, v in self.observation_structure.items())
 
+        self._velocity_ramp_step = velocity_ramp_step * np.ones(self.action_space.shape)
         self._velocity_controller_esum = np.zeros(self.action_space.shape)
         self._velocity_controller_elast = np.zeros(self.action_space.shape)
         self._velocity_limit: Union[np.ndarray, None] = (
-            self.model.actuator_gear[:, 0] - 5 if velocity_limit else None
+            velocity_limit * np.ones(self.action_space.shape)
+            if velocity_limit
+            else None
         )
         self._velocity_controller_esum_saturation = (
             self._velocity_limit if self._velocity_limit is not None else np.inf
@@ -315,8 +323,9 @@ class OrpheusEnv(mujoco_env.MujocoEnv, utils.EzPickle):
     @property
     def acceleration_reward(self) -> float:
         return np.clip(
-            4 * self._acc_reward_weight
-            - np.log(np.square(self.data.qacc.flat.copy()[-4:])).sum(),
+            4.0 * self._acc_reward_weight
+            - np.log(np.square(self.data.qacc.flat.copy()[-4:])).sum()
+            * self._acc_cost_weight,
             -self._acc_cost_max,
             self._acc_reward_max,
         )
@@ -405,6 +414,27 @@ class OrpheusEnv(mujoco_env.MujocoEnv, utils.EzPickle):
         T[0:3, 3] = self.data.qpos.flat.copy()[0:3]
         return T
 
+    def velocity_ramp(self, action):
+        if self._velocity_limit is not None:
+            action = np.clip(action, -1.0, 1.0) * self._velocity_limit
+
+        current_velocity = self.data.qvel.flat.copy()[-4:]
+        diff = action - current_velocity
+        increment = np.max(
+            np.stack(
+                [
+                    -self._velocity_ramp_step,
+                    np.min(np.stack([diff, self._velocity_ramp_step]), axis=0),
+                ]
+            ),
+            axis=0,
+        )
+        action = current_velocity + increment
+
+        if self._velocity_limit is not None:
+            return np.clip(action / self._velocity_limit, -1.0, 1.0)
+        return action
+
     def velocity_controller(self, action):
         if self._velocity_limit is not None:
             action = np.clip(action, -1.0, 1.0) * self._velocity_limit
@@ -427,7 +457,9 @@ class OrpheusEnv(mujoco_env.MujocoEnv, utils.EzPickle):
 
     def step(self, action):  # type: ignore
         last_wheel_angles = self.data.qpos.flat.copy()[-4:]
-        self.do_simulation(self.velocity_controller(action), self.frame_skip)
+        self.do_simulation(
+            self.velocity_controller(self.velocity_ramp(action)), self.frame_skip
+        )
 
         reward, info = self._get_rew(self.data.qvel.flat.copy()[0], last_wheel_angles)
 
@@ -706,6 +738,7 @@ class OrpheusLocomotionConfig:
     acc_reward_weight: float = 0
     acc_reward_max: float = 0
     unhealthy_cost_weight: float = 0
+    acc_cost_weight: float = 0
     acc_cost_max: float = 0
     ctrl_cost_weight: float = 0
     contact_cost_weight: float = 0
@@ -719,7 +752,8 @@ class OrpheusLocomotionConfig:
     reset_noise_scale: float = 0
     constrained_action_sample_percent: float = 0
     flat_spawn_radius: float = 0
-    velocity_limit: bool = False
+    velocity_limit: float = 0
+    velocity_ramp_step: float = 0
     non_zero_reset: bool = False
     random_init: bool = False
     random_terrain_reset: bool = False
@@ -769,20 +803,21 @@ class OrpheusLocomotionEnv(goal_reaching_env.GoalReachingEnv, OrpheusEnv):  # ty
         self,
         xml_path: str = BASE_ENV.DEFAULT_XML_PATH,
         frame_skip: int = 5,
-        velocity_controller_kp: float = 1.5,
-        velocity_controller_ki: float = 0.02,
-        velocity_controller_kd: float = 0.03,
+        velocity_controller_kp: float = 0.1,
+        velocity_controller_ki: float = 0.01,
+        velocity_controller_kd: float = 0.001,
         healthy_reward_weight: float = 0.5,
         forward_reward_weight: float = 0.0,
         acc_reward_weight: float = 4.5,
         acc_reward_max: float = 5.0,
         unhealthy_cost_weight: float = 10.0,
+        acc_cost_weight: float = 0.65,
         acc_cost_max: float = float("inf"),
         ctrl_cost_weight: float = 0.5,
         contact_cost_weight: float = 0.0025,
         interaction_cost_weight: float = 0.0025,
-        work_cost_weight: float = 0.0006,
-        healthy_angle_range: Tuple[float, float] = (-np.pi / 2, np.pi / 2),
+        work_cost_weight: float = 1e-5,
+        healthy_angle_range: Tuple[float, float] = (-np.pi / 2.0, np.pi / 2.0),
         ctrl_torque_range: Tuple[float, float] = (-1.0, 1.0),
         contact_force_range: Tuple[float, float] = (-1.0, 1.0),
         interaction_force_range: Tuple[float, float] = (-1.0, 1.0),
@@ -790,7 +825,8 @@ class OrpheusLocomotionEnv(goal_reaching_env.GoalReachingEnv, OrpheusEnv):  # ty
         reset_noise_scale: float = 0.01,
         constrained_action_sample_percent: float = 0.0,
         flat_spawn_radius: float = 0.0,
-        velocity_limit: bool = True,
+        velocity_limit: float = 3.0 * 2.0 * np.pi,
+        velocity_ramp_step: float = 300.0 * 2.0 * np.pi,
         non_zero_reset: bool = False,
         random_init: bool = False,
         random_terrain_reset: bool = True,
@@ -836,6 +872,7 @@ class OrpheusLocomotionEnv(goal_reaching_env.GoalReachingEnv, OrpheusEnv):  # ty
             acc_reward_weight=acc_reward_weight,
             acc_reward_max=acc_reward_max,
             unhealthy_cost_weight=unhealthy_cost_weight,
+            acc_cost_weight=acc_cost_weight,
             acc_cost_max=acc_cost_max,
             ctrl_cost_weight=ctrl_cost_weight,
             contact_cost_weight=contact_cost_weight,
@@ -850,6 +887,7 @@ class OrpheusLocomotionEnv(goal_reaching_env.GoalReachingEnv, OrpheusEnv):  # ty
             constrained_action_sample_percent=constrained_action_sample_percent,
             flat_spawn_radius=flat_spawn_radius,
             velocity_limit=velocity_limit,
+            velocity_ramp_step=velocity_ramp_step,
             non_zero_reset=non_zero_reset,
             random_init=random_init,
             random_terrain_reset=random_terrain_reset,
@@ -896,6 +934,7 @@ class OrpheusLocomotionEnv(goal_reaching_env.GoalReachingEnv, OrpheusEnv):  # ty
             acc_reward_weight=acc_reward_weight,
             acc_reward_max=acc_reward_max,
             unhealthy_cost_weight=unhealthy_cost_weight,
+            acc_cost_weight=acc_cost_weight,
             acc_cost_max=acc_cost_max,
             ctrl_cost_weight=ctrl_cost_weight,
             contact_cost_weight=contact_cost_weight,
@@ -910,6 +949,7 @@ class OrpheusLocomotionEnv(goal_reaching_env.GoalReachingEnv, OrpheusEnv):  # ty
             constrained_action_sample_percent=constrained_action_sample_percent,
             flat_spawn_radius=flat_spawn_radius,
             velocity_limit=velocity_limit,
+            velocity_ramp_step=velocity_ramp_step,
             non_zero_reset=non_zero_reset,
             random_init=random_init,
             random_terrain_reset=random_terrain_reset,
