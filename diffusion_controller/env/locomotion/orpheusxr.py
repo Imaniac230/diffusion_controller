@@ -826,7 +826,7 @@ class OrpheusLocomotionEnv(goal_reaching_env.GoalReachingEnv, OrpheusEnv):  # ty
         constrained_action_sample_percent: float = 0.0,
         flat_spawn_radius: float = 0.0,
         velocity_limit: float = 3.0 * 2.0 * np.pi,
-        velocity_ramp_step: float = 300.0 * 2.0 * np.pi,
+        velocity_ramp_step: float = 5.0 * 2.0 * np.pi,
         non_zero_reset: bool = False,
         random_init: bool = False,
         random_terrain_reset: bool = True,

@@ -25,6 +25,8 @@ env:
   random_init: True
   random_terrain_reset: True
   goal_add_random_noise: True
+  velocity_limit: 18.850 # 3 RPS in rad/s
+  velocity_ramp_step: 31.416 # 5 RPS in rad/s
   goal_coverage_resolution: [201, 401]
   goal_max_linear: 1.0
   goal_max_angular: 2.0
