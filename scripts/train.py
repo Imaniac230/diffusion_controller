@@ -56,8 +56,6 @@ def count_params(module, depth=1, non_embedding=True):
     config_name="default",
 )
 def main(cfg: DictConfig):
-    torch.set_num_threads(torch.get_num_threads())
-    torch.set_float32_matmul_precision("high")
     # torch.autograd.set_detect_anomaly(True)
 
     # TODO: finish proper checkpointing with all necessary states and buffers,
