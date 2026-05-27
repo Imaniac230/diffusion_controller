@@ -163,15 +163,26 @@ class OrpheusEnv(mujoco_env.MujocoEnv, utils.EzPickle):
         flat_spawn_radius: float = 5.0,
         velocity_limit: float = 20.0,
         velocity_ramp_step: float = 1.57,
+        model_randomization_ratio: float = 0.5,
+        model_randomization_scales: Tuple[float, ...] = (0.3,) * 11,
+        obs_random_noise_scales: Tuple[float, ...] = (
+            0.00002,
+            0.002,
+            0.05,
+            0.0006,
+            0.02,
+        ),
         non_zero_reset: bool = False,
         random_init: bool = False,
         random_terrain_reset: bool = False,
+        random_model_init: bool = False,
         exclude_current_position_from_observation: bool = True,
         exclude_current_velocity_from_observation: bool = True,
         include_action_in_observation: bool = True,
         include_cfrc_ext_in_const: bool = True,
         include_cfrc_int_in_cost: bool = True,
         include_work_in_cost: bool = True,
+        obs_add_random_noise: bool = False,
         **kwargs,
     ):
         utils.EzPickle.__init__(
@@ -202,15 +213,20 @@ class OrpheusEnv(mujoco_env.MujocoEnv, utils.EzPickle):
             flat_spawn_radius,
             velocity_limit,
             velocity_ramp_step,
+            model_randomization_ratio,
+            model_randomization_scales,
+            obs_random_noise_scales,
             non_zero_reset,
             random_init,
             random_terrain_reset,
+            random_model_init,
             exclude_current_position_from_observation,
             exclude_current_velocity_from_observation,
             include_action_in_observation,
             include_cfrc_ext_in_const,
             include_cfrc_int_in_cost,
             include_work_in_cost,
+            obs_add_random_noise,
             **kwargs,
         )
 
@@ -242,10 +258,14 @@ class OrpheusEnv(mujoco_env.MujocoEnv, utils.EzPickle):
         self._reset_noise_scale = reset_noise_scale
         self._constrained_action_sample_percent = constrained_action_sample_percent
         self._flat_spawn_radius = flat_spawn_radius
+        self._model_randomization_ratio = model_randomization_ratio
+        self._model_randomization_scales = model_randomization_scales
+        self._obs_random_noise_scales = obs_random_noise_scales
 
         self._non_zero_reset = non_zero_reset
         self._random_init = random_init
         self._random_terrain_reset = random_terrain_reset
+        self._random_model_init = random_model_init
         self._exclude_current_position_from_observation = (
             exclude_current_position_from_observation
         )
@@ -256,6 +276,28 @@ class OrpheusEnv(mujoco_env.MujocoEnv, utils.EzPickle):
         self._include_cfrc_ext_in_const = include_cfrc_ext_in_const
         self._include_cfrc_int_in_cost = include_cfrc_int_in_cost
         self._include_work_in_cost = include_work_in_cost
+        self._obs_add_random_noise = obs_add_random_noise
+
+        self._obs_noise_idx = ["pos", "vel_base", "vel_wheels", "frc", "acc"]
+        assert len(self._obs_noise_idx) == len(self._obs_random_noise_scales), (
+            "Observation noise indexes length must match the scales parameter length."
+        )
+        self._model_rand_idx = [
+            "w_timestep",
+            "w_density",
+            "w_viscosity",
+            "w_gravity",
+            "w_wind",
+            "g_friction",
+            "g_timeconst",
+            "g_margin",
+            "g_damping",
+            "g_armature",
+            "g_mass",
+        ]
+        assert len(self._model_rand_idx) == len(self._model_randomization_scales), (
+            "Model randomization scale indexes length must match the scales parameter length."
+        )
 
         num_obs = 16
         if not exclude_current_position_from_observation:
@@ -279,6 +321,22 @@ class OrpheusEnv(mujoco_env.MujocoEnv, utils.EzPickle):
         )
 
         self._terrain_configured: bool = False
+
+        # model randomization
+        # TODO: expose max wind and gravity as params?
+        self._max_wind: float = 5.0
+        self._max_xy_gravity: float = 0.01
+        self._initial_timestep = self.model.opt.timestep
+        self._initial_medium_density = self.model.opt.density
+        self._initial_medium_viscosity = self.model.opt.viscosity
+        self._initial_gravity = self.model.opt.gravity.copy()
+        self._initial_medium_wind = self.model.opt.wind.copy()
+        self._initial_friction = self.model.geom_friction.copy()
+        self._initial_solref_timeconst = self.model.geom_solref.copy()[:, 0]
+        self._initial_margin = self.model.geom_margin.copy()
+        self._initial_damping = self.model.dof_damping.copy()
+        self._initial_armature = self.model.dof_armature.copy()
+        self._initial_mass = self.model.body_mass.copy()
 
         self._qpos_start_idx = 0 + (2 * int(exclude_current_position_from_observation))
         # NOTE: Always exclude Z-coordinate of base, full quaternion orientation of base, and angular orientations of wheels.
@@ -414,6 +472,12 @@ class OrpheusEnv(mujoco_env.MujocoEnv, utils.EzPickle):
         T[0:3, 3] = self.data.qpos.flat.copy()[0:3]
         return T
 
+    def model_rand_scale(self, parameter: str):
+        return self._model_randomization_scales[self._model_rand_idx.index(parameter)]
+
+    def obs_noise_scale(self, name: str):
+        return self._obs_random_noise_scales[self._obs_noise_idx.index(name)]
+
     def velocity_ramp(self, action):
         if self._velocity_limit is not None:
             action = np.clip(action, -1.0, 1.0) * self._velocity_limit
@@ -477,16 +541,35 @@ class OrpheusEnv(mujoco_env.MujocoEnv, utils.EzPickle):
     def _get_obs(self, action):
         position = self.data.qpos.flat.copy()[self._qpos_start_idx : self._qpos_end_idx]
         position = np.concatenate([position, self.roll_pitch])
+        if self._obs_add_random_noise:
+            position += self.np_random.normal(
+                loc=0.0, scale=self.obs_noise_scale("pos"), size=position.shape
+            )
 
         velocity = self.data.qvel.flat.copy()[self._qvel_start_idx :]
         if self._qvel_start_idx == 0:
             velocity[0:3] = self.base_transform[0:3, 0:3].T @ velocity[0:3]
+        if self._obs_add_random_noise:
+            velocity[:-4] += self.np_random.normal(
+                loc=0.0,
+                scale=self.obs_noise_scale("vel_base"),
+                size=velocity[:-4].shape,
+            )
+            velocity[-4:] += self.np_random.normal(
+                loc=0.0,
+                scale=self.obs_noise_scale("vel_wheels"),
+                size=velocity[-4:].shape,
+            )
 
         # clamped ctrlrange before gearing
         torque = self.data.actuator_force.flat.copy()
         # full after gearing
         # exclude torques of base
         # torque = self.data.qfrc_actuator.flat.copy()[6:]
+        if self._obs_add_random_noise:
+            torque += self.np_random.normal(
+                loc=0.0, scale=self.obs_noise_scale("frc"), size=torque.shape
+            )
 
         # without external forces (gravity, ...) (Coriolis?, centripetal?)
         # acceleration = self.data.qacc.flat.copy()[: self._qacc_end_idx]
@@ -495,6 +578,13 @@ class OrpheusEnv(mujoco_env.MujocoEnv, utils.EzPickle):
         # base only and exclude angular accelerations
         acceleration = self.data.cacc.copy()[1][-self._qacc_end_idx :]
         acceleration = self.base_transform[0:3, 0:3].T @ acceleration
+        if self._obs_add_random_noise:
+            acceleration += self.np_random.normal(
+                loc=0.0, scale=self.obs_noise_scale("acc"), size=acceleration.shape
+            )
+
+        # NOTE: We're not adding any noise to the observed action,
+        # since it comes directly from the policy.
 
         if int(os.getenv("DEBUG", "0")) == 1:
             print(f"positions:      {[f'{p:.9f}' for p in position]}")
@@ -553,6 +643,9 @@ class OrpheusEnv(mujoco_env.MujocoEnv, utils.EzPickle):
         return reward, reward_info
 
     def reset_model(self):
+        if self._random_model_init:
+            self.randomize_model()
+
         if not self._terrain_configured or self._random_terrain_reset:
             self.reset_terrain()
 
@@ -579,12 +672,9 @@ class OrpheusEnv(mujoco_env.MujocoEnv, utils.EzPickle):
         return self._get_obs(np.zeros(self.action_space.shape))
 
     def reset_terrain(self):
-        # TODO(env-random-init): implement random initialization and decide which parameters should be randomized
-        # friction, solimpedance, ...
-
         # create a random height field
-        nrow = int(self.model.hfield_nrow[0])
-        ncol = int(self.model.hfield_ncol[0])
+        nrow = int(self.model.hfield_nrow.copy()[0])
+        ncol = int(self.model.hfield_ncol.copy()[0])
         height = self.np_random.uniform(
             low=self._terrain_height_range[0], high=self._terrain_height_range[1]
         )
@@ -615,6 +705,110 @@ class OrpheusEnv(mujoco_env.MujocoEnv, utils.EzPickle):
             import mujoco
 
             mujoco.mjr_uploadHField(self.model, self.mujoco_renderer.viewer.con, 0)
+
+    def randomize_model(self):
+        if self.np_random.choice(
+            [True, False],
+            p=[self._model_randomization_ratio, 1.0 - self._model_randomization_ratio],
+        ):
+            # TODO(render-fps): do we need to change the metadata["render_fps"] value?
+            self.model.opt.timestep = self.np_random.uniform(
+                low=(1.0 - self.model_rand_scale("w_timestep"))
+                * self._initial_timestep,
+                high=(1.0 + self.model_rand_scale("w_timestep"))
+                * self._initial_timestep,
+            )
+            self.model.opt.density = self.np_random.uniform(
+                low=(1.0 - self.model_rand_scale("w_density"))
+                * self._initial_medium_density,
+                high=(1.0 + self.model_rand_scale("w_density"))
+                * self._initial_medium_density,
+            )
+            self.model.opt.viscosity = self.np_random.uniform(
+                low=(1.0 - self.model_rand_scale("w_viscosity"))
+                * self._initial_medium_viscosity,
+                high=(1.0 + self.model_rand_scale("w_viscosity"))
+                * self._initial_medium_viscosity,
+            )
+            # gravity is negative
+            self.model.opt.gravity[2] = self.np_random.uniform(
+                low=(1.0 + self.model_rand_scale("w_gravity"))
+                * self._initial_gravity[2],
+                high=(1.0 - self.model_rand_scale("w_gravity"))
+                * self._initial_gravity[2],
+            )
+            self.model.opt.gravity[:2] = np.clip(
+                self.np_random.normal(
+                    loc=0.0,
+                    scale=self.model_rand_scale("w_gravity") * self._max_xy_gravity,
+                    size=2,
+                ),
+                -self._max_xy_gravity,
+                self._max_xy_gravity,
+            )
+            # ignore wind in Z axis
+            self.model.opt.wind[:2] = np.clip(
+                self.np_random.normal(
+                    loc=0.0,
+                    scale=self.model_rand_scale("w_wind") * self._max_wind,
+                    size=2,
+                ),
+                -self._max_wind,
+                self._max_wind,
+            )
+
+            self.model.geom_friction = self.np_random.uniform(
+                low=(1.0 - self.model_rand_scale("g_friction"))
+                * self._initial_friction,
+                high=(1.0 + self.model_rand_scale("g_friction"))
+                * self._initial_friction,
+                size=self.model.geom_friction.shape,
+            )
+            self.model.geom_solref[:, 0] = self.np_random.uniform(
+                low=np.clip(
+                    (1.0 - self.model_rand_scale("g_timeconst"))
+                    * self._initial_solref_timeconst,
+                    2.0 * self.model.opt.timestep,
+                    None,
+                ),
+                high=(1.0 + self.model_rand_scale("g_timeconst"))
+                * self._initial_solref_timeconst,
+                size=self.model.geom_solref.shape[0],
+            )
+            self.model.geom_margin = self.np_random.uniform(
+                low=-self.model_rand_scale("g_margin") * self.model.geom_solimp[:, 2],
+                high=0.0,
+                size=self.model.geom_margin.shape[0],
+            )
+            self.model.dof_damping = self.np_random.uniform(
+                low=(1.0 - self.model_rand_scale("g_damping")) * self._initial_damping,
+                high=(1.0 + self.model_rand_scale("g_damping")) * self._initial_damping,
+                size=self.model.dof_damping.shape[0],
+            )
+            self.model.dof_armature = self.np_random.uniform(
+                low=(1.0 - self.model_rand_scale("g_armature"))
+                * self._initial_armature,
+                high=(1.0 + self.model_rand_scale("g_armature"))
+                * self._initial_armature,
+                size=self.model.dof_armature.shape[0],
+            )
+            self.model.body_mass = self.np_random.uniform(
+                low=(1.0 - self.model_rand_scale("g_mass")) * self._initial_mass,
+                high=(1.0 + self.model_rand_scale("g_mass")) * self._initial_mass,
+                size=self.model.body_mass.shape[0],
+            )
+        else:
+            self.model.opt.timestep = self._initial_timestep
+            self.model.opt.density = self._initial_medium_density
+            self.model.opt.viscosity = self._initial_medium_viscosity
+            self.model.opt.gravity = self._initial_gravity
+            self.model.opt.wind = self._initial_medium_wind
+            self.model.geom_friction = self._initial_friction
+            self.model.geom_solref[:, 0] = self._initial_solref_timeconst
+            self.model.geom_margin = self._initial_margin
+            self.model.dof_damping = self._initial_damping
+            self.model.dof_armature = self._initial_armature
+            self.model.body_mass = self._initial_mass
 
     def print_mujoco_data(self):
         # https://github.com/google-deepmind/mujoco/blob/85e9cff0c11cda8d962e13bffe127e088a9b3010/include/mujoco/mjdata.h#L480
@@ -730,6 +924,8 @@ class OrpheusEnv(mujoco_env.MujocoEnv, utils.EzPickle):
 
 @dataclass
 class OrpheusLocomotionConfig:
+    timestep: float = 0
+    frameskip: int = 0
     velocity_controller_kp: float = 0
     velocity_controller_ki: float = 0
     velocity_controller_kd: float = 0
@@ -754,17 +950,23 @@ class OrpheusLocomotionConfig:
     flat_spawn_radius: float = 0
     velocity_limit: float = 0
     velocity_ramp_step: float = 0
+    model_randomization_ratio: float = 0
+    model_randomization_scales: Tuple[float, ...] = (0,)
+    obs_random_noise_scales: Tuple[float, ...] = (0,)
     non_zero_reset: bool = False
     random_init: bool = False
     random_terrain_reset: bool = False
+    random_model_init: bool = False
     exclude_current_position_from_observation: bool = False
     exclude_current_velocity_from_observation: bool = False
     include_action_in_observation: bool = False
     include_cfrc_ext_in_const: bool = False
     include_cfrc_int_in_cost: bool = False
     include_work_in_cost: bool = False
+    obs_add_random_noise: bool = False
     goal_max_linear: float = 0
     goal_max_angular: float = 0
+    goal_lower_bound: float = 0
     close_reward_max: float = 0
     goal_reward_weight: float = 0
     goal_reward_max: float = 0
@@ -792,6 +994,8 @@ class OrpheusLocomotionConfig:
         False,
     )
     goal_curriculum_schedule: Tuple[float, float, float] = (0, 0, 0)
+    model_randomization_idx: Tuple[str, ...] = ("",)
+    obs_random_noise_idx: Tuple[str, ...] = ("",)
 
 
 class OrpheusLocomotionEnv(goal_reaching_env.GoalReachingEnv, OrpheusEnv):  # type: ignore
@@ -827,19 +1031,33 @@ class OrpheusLocomotionEnv(goal_reaching_env.GoalReachingEnv, OrpheusEnv):  # ty
         flat_spawn_radius: float = 0.0,
         velocity_limit: float = 3.0 * 2.0 * np.pi,
         velocity_ramp_step: float = 5.0 * 2.0 * np.pi,
+        model_randomization_ratio: float = 0.5,
+        model_randomization_scales: Tuple[float, ...] = (0.5,) * 11,
+        obs_random_noise_scales: Tuple[float, ...] = (
+            0.00002,
+            0.002,
+            0.05,
+            0.0006,
+            0.02,
+            0.005,
+            0.002,
+        ),
         non_zero_reset: bool = False,
         random_init: bool = False,
-        random_terrain_reset: bool = True,
+        random_terrain_reset: bool = False,
+        random_model_init: bool = False,
         exclude_current_position_from_observation: bool = True,
         exclude_current_velocity_from_observation: bool = True,
         include_action_in_observation: bool = True,
         include_cfrc_ext_in_const: bool = True,
         include_cfrc_int_in_cost: bool = True,
         include_work_in_cost: bool = True,
+        obs_add_random_noise: bool = False,
         goal_sampler=goal_reaching_env.differential_goal_sampler,
         curriculum_goal_sampler=goal_reaching_env.differential_curriculum_goal_sampler,
         goal_max_linear: float = 1.0,
         goal_max_angular: float = 2.0,
+        goal_lower_bound: float = 0.1,
         close_reward_max: float = 4.0,
         goal_reward_weight: float = 1.4,
         goal_reward_max: float = 24.0,
@@ -853,7 +1071,7 @@ class OrpheusLocomotionEnv(goal_reaching_env.GoalReachingEnv, OrpheusEnv):  # ty
         goal_random_noise_scale: float = 0.01,
         curriculum_goals: int = 60,
         max_episode_steps: int = 100,
-        goal_add_random_noise: bool = True,
+        goal_add_random_noise: bool = False,
         sparse_reward: bool = False,
         continuing_task: bool = False,
         use_goal_curriculum: bool = False,
@@ -888,15 +1106,20 @@ class OrpheusLocomotionEnv(goal_reaching_env.GoalReachingEnv, OrpheusEnv):  # ty
             flat_spawn_radius=flat_spawn_radius,
             velocity_limit=velocity_limit,
             velocity_ramp_step=velocity_ramp_step,
+            model_randomization_ratio=model_randomization_ratio,
+            model_randomization_scales=model_randomization_scales,
+            obs_random_noise_scales=obs_random_noise_scales[:-2],
             non_zero_reset=non_zero_reset,
             random_init=random_init,
             random_terrain_reset=random_terrain_reset,
+            random_model_init=random_model_init,
             exclude_current_position_from_observation=exclude_current_position_from_observation,
             exclude_current_velocity_from_observation=exclude_current_velocity_from_observation,
             include_action_in_observation=include_action_in_observation,
             include_cfrc_ext_in_const=include_cfrc_ext_in_const,
             include_cfrc_int_in_cost=include_cfrc_int_in_cost,
             include_work_in_cost=include_work_in_cost,
+            obs_add_random_noise=obs_add_random_noise,
             **kwargs,
         )
         goal_reaching_env.GoalReachingEnv.__init__(
@@ -905,6 +1128,7 @@ class OrpheusLocomotionEnv(goal_reaching_env.GoalReachingEnv, OrpheusEnv):  # ty
             curriculum_goal_sampler,
             goal_max_linear=goal_max_linear,
             goal_max_angular=goal_max_angular,
+            goal_lower_bound=goal_lower_bound,
             close_reward_max=close_reward_max,
             goal_reward_weight=goal_reward_weight,
             goal_reward_max=goal_reward_max,
@@ -918,14 +1142,18 @@ class OrpheusLocomotionEnv(goal_reaching_env.GoalReachingEnv, OrpheusEnv):  # ty
             goal_random_noise_scale=goal_random_noise_scale,
             curriculum_goals=curriculum_goals,
             max_episode_steps=max_episode_steps,
+            obs_random_noise_scales=obs_random_noise_scales[-2:],
             goal_add_random_noise=goal_add_random_noise,
             sparse_reward=sparse_reward,
             continuing_task=continuing_task,
             use_goal_curriculum=use_goal_curriculum,
             piecewise_linear_reward=piecewise_linear_reward,
+            obs_add_random_noise=obs_add_random_noise,
         )
 
         self.cfg = OrpheusLocomotionConfig(
+            timestep=self.model.opt.timestep,
+            frameskip=frame_skip,
             velocity_controller_kp=velocity_controller_kp,
             velocity_controller_ki=velocity_controller_ki,
             velocity_controller_kd=velocity_controller_kd,
@@ -950,17 +1178,23 @@ class OrpheusLocomotionEnv(goal_reaching_env.GoalReachingEnv, OrpheusEnv):  # ty
             flat_spawn_radius=flat_spawn_radius,
             velocity_limit=velocity_limit,
             velocity_ramp_step=velocity_ramp_step,
+            model_randomization_ratio=model_randomization_ratio,
+            model_randomization_scales=model_randomization_scales,
+            obs_random_noise_scales=obs_random_noise_scales,
             non_zero_reset=non_zero_reset,
             random_init=random_init,
             random_terrain_reset=random_terrain_reset,
+            random_model_init=random_model_init,
             exclude_current_position_from_observation=exclude_current_position_from_observation,
             exclude_current_velocity_from_observation=exclude_current_velocity_from_observation,
             include_action_in_observation=include_action_in_observation,
             include_cfrc_ext_in_const=include_cfrc_ext_in_const,
             include_cfrc_int_in_cost=include_cfrc_int_in_cost,
             include_work_in_cost=include_work_in_cost,
+            obs_add_random_noise=obs_add_random_noise,
             goal_max_linear=goal_max_linear,
             goal_max_angular=goal_max_angular,
+            goal_lower_bound=goal_lower_bound,
             close_reward_max=close_reward_max,
             goal_reward_weight=goal_reward_weight,
             goal_reward_max=goal_reward_max,
@@ -981,4 +1215,6 @@ class OrpheusLocomotionEnv(goal_reaching_env.GoalReachingEnv, OrpheusEnv):  # ty
             piecewise_linear_reward=piecewise_linear_reward,
             goal_mask=tuple(self.goal_mask),  # type: ignore
             goal_curriculum_schedule=tuple(self.goal_curriculum_schedule),  # type: ignore
+            model_randomization_idx=tuple(self._model_rand_idx),  # type: ignore
+            obs_random_noise_idx=tuple(self._obs_noise_idx),  # type: ignore
         )

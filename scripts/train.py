@@ -82,7 +82,10 @@ def main(cfg: DictConfig):
     import numpy as np
 
     def constant_goal_sampler(
-        np_random, max_linear: float = 1.0, max_angular: float = 2.0
+        np_random,
+        max_linear: float = 1.0,
+        max_angular: float = 2.0,
+        lower_bound: float = 0.1,
     ) -> Tuple[np.ndarray, List[bool]]:
         return (
             np.array([0.8, 0.4]),
@@ -95,7 +98,9 @@ def main(cfg: DictConfig):
         sparse_reward=cfg.env.reward_type == "sparse",
         random_init=cfg.env.random_init,
         random_terrain_reset=cfg.env.random_terrain_reset,
+        random_model_init=cfg.env.random_model_init,
         goal_add_random_noise=cfg.env.goal_add_random_noise,
+        obs_add_random_noise=cfg.env.obs_add_random_noise,
         velocity_limit=cfg.env.velocity_limit,
         velocity_ramp_step=cfg.env.velocity_ramp_step,
         goal_max_linear=cfg.env.goal_max_linear,
@@ -109,7 +114,9 @@ def main(cfg: DictConfig):
             sparse_reward=cfg.env.reward_type == "sparse",
             random_init=cfg.env.random_init,
             random_terrain_reset=cfg.env.random_terrain_reset,
+            random_model_init=cfg.env.random_model_init,
             goal_add_random_noise=cfg.env.goal_add_random_noise,
+            obs_add_random_noise=cfg.env.obs_add_random_noise,
             velocity_limit=cfg.env.velocity_limit,
             velocity_ramp_step=cfg.env.velocity_ramp_step,
             goal_max_linear=cfg.env.goal_max_linear,
@@ -127,7 +134,9 @@ def main(cfg: DictConfig):
             sparse_reward=cfg.env.reward_type == "sparse",
             random_init=cfg.env.random_init,
             random_terrain_reset=cfg.env.random_terrain_reset,
+            random_model_init=cfg.env.random_model_init,
             goal_add_random_noise=cfg.env.goal_add_random_noise,
+            obs_add_random_noise=cfg.env.obs_add_random_noise,
             velocity_limit=cfg.env.velocity_limit,
             velocity_ramp_step=cfg.env.velocity_ramp_step,
             goal_max_linear=cfg.env.goal_max_linear,

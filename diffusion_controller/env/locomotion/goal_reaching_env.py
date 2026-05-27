@@ -4,41 +4,203 @@ from gymnasium import spaces
 from typing import Tuple, List, Union
 
 
-def full_body_goal_sampler(
-    np_random, max_linear: float = 1.0, max_angular: float = 2.0
+def uniform_goal_sampler(
+    np_random,
+    max_linear: float,
+    max_angular: float,
+    lower_bound: float,
+    linear_size: int,
+    angular_size: int,
+    mask: List[bool],
 ) -> Tuple[np.ndarray, List[bool]]:
-    angular = np_random.uniform(low=-max_angular, high=max_angular, size=3)
-    linear = np_random.uniform(low=-max_linear, high=max_linear, size=3)
-    return (np.concatenate([linear, angular]), [True, True, True, True, True, True])
+    assert np.count_nonzero(mask) == (linear_size + angular_size), (
+        "Mask does not match linear and angular sizes."
+    )
+
+    linear = np_random.uniform(low=-max_linear, high=max_linear, size=linear_size)
+    angular = np_random.uniform(low=-max_angular, high=max_angular, size=angular_size)
+    goal = np.concatenate([linear, angular])
+
+    # TODO(bounded-goals): Test if we should strictly clip all of the values below lower_bound to zero,
+    # or keep the variable randomness.
+    # NOTE: Make sure that the goal contains at least one value that is above lower_bound,
+    # i.e. some meaningful motion in at least one DOF.
+    if np.all(goal < lower_bound):
+        bounded_linear = np_random.choice(
+            np.concatenate(
+                [
+                    np_random.uniform(
+                        low=-max_linear, high=-lower_bound, size=linear_size
+                    ),
+                    np_random.uniform(
+                        low=lower_bound, high=max_linear, size=linear_size
+                    ),
+                ]
+            ),
+            replace=False,
+            size=linear_size,
+        )
+        bounded_angular = np_random.choice(
+            np.concatenate(
+                [
+                    np_random.uniform(
+                        low=-max_angular, high=-lower_bound, size=angular_size
+                    ),
+                    np_random.uniform(
+                        low=lower_bound, high=max_angular, size=angular_size
+                    ),
+                ]
+            ),
+            replace=False,
+            size=angular_size,
+        )
+        bounded_goal = np.concatenate([bounded_linear, bounded_angular])
+        replace_idx = np_random.choice(goal.size)
+        goal[replace_idx] = bounded_goal[replace_idx]
+
+    return goal, mask
+
+
+def normal_goal_sampler(
+    np_random,
+    std: float,
+    max_linear: float,
+    max_angular: float,
+    lower_bound: float,
+    linear_size: int,
+    angular_size: int,
+    mask: List[bool],
+) -> Tuple[np.ndarray, List[bool]]:
+    assert np.count_nonzero(mask) == (linear_size + angular_size), (
+        "Mask does not match linear and angular sizes."
+    )
+
+    linear = np.clip(
+        np_random.normal(loc=0.0, scale=std, size=linear_size), -max_linear, max_linear
+    )
+    angular = np.clip(
+        np_random.normal(loc=0.0, scale=2 * std, size=angular_size),
+        -max_angular,
+        max_angular,
+    )
+    goal = np.concatenate([linear, angular])
+
+    # TODO(bounded-goals): Test if we should strictly clip all of the values below lower_bound to zero,
+    # or keep the variable randomness.
+    # NOTE: Make sure that the goal contains at least one value that is above lower_bound,
+    # i.e. some meaningful motion in at least one DOF.
+    if np.all(goal < lower_bound):
+        bounded_linear = np.concatenate(
+            [
+                np.clip(
+                    -np.abs(np_random.normal(loc=0.0, scale=std, size=linear_size)),
+                    -max_linear,
+                    -lower_bound,
+                ),
+                np.clip(
+                    np.abs(np_random.normal(loc=0.0, scale=std, size=linear_size)),
+                    lower_bound,
+                    max_linear,
+                ),
+            ]
+        )
+        bounded_linear = np_random.choice(
+            bounded_linear, replace=False, size=linear_size
+        )
+        bounded_angular = np.concatenate(
+            [
+                np.clip(
+                    -np.abs(
+                        np_random.normal(loc=0.0, scale=2 * std, size=angular_size)
+                    ),
+                    -max_angular,
+                    -lower_bound,
+                ),
+                np.clip(
+                    np.abs(np_random.normal(loc=0.0, scale=2 * std, size=angular_size)),
+                    lower_bound,
+                    max_angular,
+                ),
+            ]
+        )
+        bounded_angular = np_random.choice(
+            bounded_angular, replace=False, size=angular_size
+        )
+        bounded_goal = np.concatenate([bounded_linear, bounded_angular])
+        replace_idx = np_random.choice(goal.size)
+        goal[replace_idx] = bounded_goal[replace_idx]
+
+    return goal, mask
+
+
+def full_body_goal_sampler(
+    np_random,
+    max_linear: float = 1.0,
+    max_angular: float = 2.0,
+    lower_bound: float = 0.1,
+) -> Tuple[np.ndarray, List[bool]]:
+    return uniform_goal_sampler(
+        np_random,
+        max_linear,
+        max_angular,
+        lower_bound,
+        linear_size=3,
+        angular_size=3,
+        mask=[True, True, True, True, True, True],
+    )
 
 
 def differential_goal_sampler(
-    np_random, max_linear: float = 1.0, max_angular: float = 2.0
+    np_random,
+    max_linear: float = 1.0,
+    max_angular: float = 2.0,
+    lower_bound: float = 0.1,
 ) -> Tuple[np.ndarray, List[bool]]:
-    yaw_rate = np_random.uniform(low=-max_angular, high=max_angular)
-    x_velocity = np_random.uniform(low=-max_linear, high=max_linear)
-    return (np.array([x_velocity, yaw_rate]), [True, False, False, False, False, True])
+    return uniform_goal_sampler(
+        np_random,
+        max_linear,
+        max_angular,
+        lower_bound,
+        linear_size=1,
+        angular_size=1,
+        mask=[True, False, False, False, False, True],
+    )
 
 
 def differential_curriculum_goal_sampler(
-    np_random, std: float = 1.0, max_linear: float = 1.0, max_angular: float = 2.0
+    np_random,
+    std: float = 1.0,
+    max_linear: float = 1.0,
+    max_angular: float = 2.0,
+    lower_bound: float = 0.1,
 ) -> Tuple[np.ndarray, List[bool]]:
-    yaw_rate = np.clip(
-        np_random.normal(loc=0.0, scale=2 * std), -max_angular, max_angular
+
+    return normal_goal_sampler(
+        np_random,
+        std,
+        max_linear,
+        max_angular,
+        lower_bound,
+        linear_size=1,
+        angular_size=1,
+        mask=[True, False, False, False, False, True],
     )
-    x_velocity = np.clip(np_random.normal(loc=0.0, scale=std), -max_linear, max_linear)
-    return (np.array([x_velocity, yaw_rate]), [True, False, False, False, False, True])
 
 
 def omnidirectional_goal_sampler(
-    np_random, max_linear: float = 1.0, max_angular: float = 2.0
+    np_random,
+    max_linear: float = 1.0,
+    max_angular: float = 2.0,
+    lower_bound: float = 0.1,
 ) -> Tuple[np.ndarray, List[bool]]:
-    yaw_rate = np_random.uniform(low=-max_angular, high=max_angular)
-    x_velocity = np_random.uniform(low=-max_linear, high=max_linear)
-    y_velocity = np_random.uniform(low=-max_linear, high=max_linear)
-    return (
-        np.array([x_velocity, y_velocity, yaw_rate]),
-        [True, True, False, False, False, True],
+    return uniform_goal_sampler(
+        np_random,
+        max_linear,
+        max_angular,
+        lower_bound,
+        linear_size=2,
+        angular_size=1,
+        mask=[True, True, False, False, False, True],
     )
 
 
@@ -50,6 +212,7 @@ class GoalScheduler:
         curriculum_goal_sampler,
         max_linear: float = 1.0,
         max_angular: float = 2.0,
+        lower_bound: float = 0.1,
         random_noise_scale: float = 0.1,
         curriculum_goals: int = 60,
         use_curriculum: bool = False,
@@ -60,6 +223,7 @@ class GoalScheduler:
         self._curriculum_goal_sampler = curriculum_goal_sampler
         self._max_linear = max_linear
         self._max_angular = max_angular
+        self._lower_bound = lower_bound
         self._random_noise_scale = random_noise_scale
         self._successful_goals: int = 0
 
@@ -76,15 +240,16 @@ class GoalScheduler:
                 self._curriculum_schedule[self._curriculum_idx],
                 self._max_linear,
                 self._max_angular,
+                self._lower_bound,
             )
         else:
             self._goal, self._goal_mask = self._goal_sampler(
-                self.np_random, self._max_linear, self._max_angular
+                self.np_random, self._max_linear, self._max_angular, self._lower_bound
             )
 
     @property
     def goal(self) -> np.ndarray:
-        return self._goal
+        return self._goal.copy()
 
     @property
     def goal_mask(self) -> List[bool]:
@@ -133,10 +298,14 @@ class GoalScheduler:
                     self._curriculum_schedule[self._curriculum_idx],
                     self._max_linear,
                     self._max_angular,
+                    self._lower_bound,
                 )
             else:
                 self._goal, _ = self._goal_sampler(
-                    self.np_random, self._max_linear, self._max_angular
+                    self.np_random,
+                    self._max_linear,
+                    self._max_angular,
+                    self._lower_bound,
                 )
         else:
             self._goal = goal
@@ -153,6 +322,7 @@ class GoalReachingEnv(object):
         curriculum_goal_sampler,
         goal_max_linear: float = 1.0,
         goal_max_angular: float = 2.0,
+        goal_lower_bound: float = 0.1,
         close_reward_max: float = 10.0,
         goal_reward_weight: float = 1.0,
         goal_reward_max: float = 100.0,
@@ -166,11 +336,13 @@ class GoalReachingEnv(object):
         goal_random_noise_scale: float = 0.01,
         curriculum_goals: int = 60,
         max_episode_steps: int = 100,
+        obs_random_noise_scales: Tuple[float, ...] = (0.005, 0.002),
         goal_add_random_noise: bool = True,
         sparse_reward: bool = False,
         continuing_task: bool = False,
         use_goal_curriculum: bool = False,
         piecewise_linear_reward: bool = True,
+        obs_add_random_noise: bool = False,
     ):
         assert self.BASE_ENV is not None, "Must be specified by child class."
 
@@ -185,10 +357,17 @@ class GoalReachingEnv(object):
         self._norm_min_value = goal_norm_min_value
         self._steps_until_success = steps_until_success
         self._self_max_episode_steps = max_episode_steps
+        self._goal_obs_random_noise_scales = obs_random_noise_scales
         self._goal_add_random_noise = goal_add_random_noise
         self._sparse_reward = sparse_reward
         self._continuing_task = continuing_task
         self._piecewise_linear_reward = piecewise_linear_reward
+        self._obs_add_random_noise = obs_add_random_noise
+
+        self._goal_obs_noise_idx = ["linear", "angular"]
+        assert len(self._goal_obs_noise_idx) == len(
+            self._goal_obs_random_noise_scales
+        ), "Observation noise indexes length must match the scales parameter length."
 
         self._goal_scheduler = GoalScheduler(
             self.np_random,
@@ -196,6 +375,7 @@ class GoalReachingEnv(object):
             curriculum_goal_sampler,
             goal_max_linear,
             goal_max_angular,
+            goal_lower_bound,
             goal_random_noise_scale,
             curriculum_goals,
             use_goal_curriculum,
@@ -235,7 +415,7 @@ class GoalReachingEnv(object):
 
     @property
     def achieved_goal(self) -> np.ndarray:
-        return self.velocity[self._goal_scheduler.goal_mask]
+        return self.velocity[self.goal_mask]
 
     @property
     def goal(self) -> np.ndarray:
@@ -265,7 +445,10 @@ class GoalReachingEnv(object):
 
     @property
     def goal_cost(self) -> float:
-        return float(np.linalg.norm(self.achieved_goal - self._goal_scheduler.goal))
+        return float(np.linalg.norm(self.achieved_goal - self.goal))
+
+    def goal_obs_noise_scale(self, name: str):
+        return self._goal_obs_random_noise_scales[self._goal_obs_noise_idx.index(name)]
 
     def _get_rew_dense(self):
         cost = self.goal_cost
@@ -354,18 +537,31 @@ class GoalReachingEnv(object):
 
         # TODO(goal-direction): using a simple goal diff as in original DDiffPG,
         # check if there is any meaningful impact if we use the goal directly and use it like in HER.
-        goal_direction = self._goal_scheduler.goal - self.achieved_goal
+        goal_direction = self.goal - self.achieved_goal
+        if self._obs_add_random_noise:
+            # TODO(goal-obs-noise): this will only work with the differential goal mode,
+            # and will have to be refactored if we'll want to support arbitrary DOF goals
+            goal_direction[0] += self.np_random.normal(
+                loc=0.0,
+                scale=self.goal_obs_noise_scale("linear"),
+                size=goal_direction[0].shape,
+            )
+            goal_direction[1] += self.np_random.normal(
+                loc=0.0,
+                scale=self.goal_obs_noise_scale("angular"),
+                size=goal_direction[1].shape,
+            )
 
         if int(os.getenv("DEBUG", "0")) == 1:
             print(f"goal direction: {[f'{gd:.9f}' for gd in goal_direction]}")
             print(f"goal achieved:  {[f'{v:.9f}' for v in self.achieved_goal]}")
-            print(f"goal desired:   {[f'{g:.9f}' for g in self._goal_scheduler.goal]}")
+            print(f"goal desired:   {[f'{g:.9f}' for g in self.goal]}")
             print()
 
         return {
             "observation": np.concatenate([base_observations, goal_direction]),
             "achieved_goal": self.achieved_goal,
-            "desired_goal": self._goal_scheduler.goal,
+            "desired_goal": self.goal,
         }
 
     def _get_rew(self, x_velocity: float, last_wheel_angles: np.ndarray):
