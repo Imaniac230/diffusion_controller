@@ -3,12 +3,15 @@ import numpy as np
 
 from ddiffpg.utils.common import ObservationTracker
 
+from diffusion_controller.utils.action_util import EMA
+
 
 class EnvWrapper:
     def __init__(
         self,
         env,
         observation_history_len,
+        action_ema_beta,
         use_observation_history=False,
         eval_mode=False,
         device="cuda",
@@ -19,6 +22,11 @@ class EnvWrapper:
             self.env.observation_space["observation"],
             history_length=observation_history_len,
             eval_mode=eval_mode,
+        )
+        self.action_ema = EMA(
+            self.env.action_space,
+            action_ema_beta,
+            horizon_steps=observation_history_len,
         )
         self.observation_space = np.zeros(
             self.env.observation_space["observation"].shape[1]
@@ -34,13 +42,14 @@ class EnvWrapper:
     def reset(self, seed=None):
         ob, _ = self.env.reset(seed=seed)
         ob_hist = self.observation_tracker.reset(ob["observation"])
+        self.action_ema.reset()
         return self.cast(ob, dtype=torch.float32), self.cast(
             ob_hist, dtype=torch.float32
         ) if self.use_history else None
 
     def step(self, actions):
         next_observations, rewards, terminated, truncated, infos = self.env.step(
-            actions.cpu().numpy()
+            self.action_ema.update(actions.cpu().numpy())
         )
         dones = np.logical_or(terminated, truncated)
         # NOTE: Vector env will automatically call reset() on terminated or truncated to each single underlying env.
@@ -54,6 +63,7 @@ class EnvWrapper:
             next_observations_history = self.observation_tracker.reset(
                 next_observations["observation"], done_indices
             )
+            self.action_ema.reset(action=None, indices=done_indices)
         timeouts = torch.tensor(truncated).bool().to(self.device)
         successes = (
             torch.tensor(infos["success"]).to(self.device)

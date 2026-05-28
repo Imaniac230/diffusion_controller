@@ -124,6 +124,7 @@ def main(cfg: DictConfig):
             num_envs=cfg.num_envs,
         ),
         observation_history_len=cfg.observation_history_len,
+        action_ema_beta=cfg.action_ema_beta,
         use_observation_history=cfg.use_obs_history,
         device=cfg.device,
     )
@@ -146,6 +147,7 @@ def main(cfg: DictConfig):
             num_envs=cfg.eval_num_envs,
         ),
         observation_history_len=cfg.observation_history_len,
+        action_ema_beta=cfg.action_ema_beta,
         use_observation_history=cfg.use_obs_history,
         eval_mode=True,
         device=cfg.device,
