@@ -26,7 +26,7 @@ class EnvWrapper:
         self.action_ema = EMA(
             self.env.action_space,
             action_ema_beta,
-            horizon_steps=observation_history_len,
+            horizon_steps=2 * observation_history_len,
         )
         self.observation_space = np.zeros(
             self.env.observation_space["observation"].shape[1]
