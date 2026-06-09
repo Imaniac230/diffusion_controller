@@ -323,10 +323,7 @@ class OrpheusEnv(mujoco_env.MujocoEnv, utils.EzPickle):
         self._terrain_configured: bool = False
 
         # model randomization
-        # TODO: expose max wind and gravity as params?
-        self._max_wind: float = 5.0
-        self._max_xy_gravity: float = 0.01
-        self._initial_timestep = self.model.opt.timestep
+        self._initial_timestep = self.frame_skip
         self._initial_medium_density = self.model.opt.density
         self._initial_medium_viscosity = self.model.opt.viscosity
         self._initial_gravity = self.model.opt.gravity.copy()
@@ -711,13 +708,16 @@ class OrpheusEnv(mujoco_env.MujocoEnv, utils.EzPickle):
             [True, False],
             p=[self._model_randomization_ratio, 1.0 - self._model_randomization_ratio],
         ):
-            # TODO(render-fps): do we need to change the metadata["render_fps"] value?
-            self.model.opt.timestep = self.np_random.uniform(
-                low=(1.0 - self.model_rand_scale("w_timestep"))
-                * self._initial_timestep,
-                high=(1.0 + self.model_rand_scale("w_timestep"))
-                * self._initial_timestep,
+            # TODO(timestep-randomization): decide if we should sample a constant timestep at reset
+            # or randomly sample with exponential prob at each step
+            self.frame_skip = self.np_random.integers(
+                low=self._initial_timestep,
+                high=int(
+                    (1.0 + self.model_rand_scale("w_timestep")) * self._initial_timestep
+                ),
+                endpoint=True,
             )
+            self.metadata["render_fps"] = 1 / self.dt
             self.model.opt.density = self.np_random.uniform(
                 low=(1.0 - self.model_rand_scale("w_density"))
                 * self._initial_medium_density,
@@ -730,31 +730,18 @@ class OrpheusEnv(mujoco_env.MujocoEnv, utils.EzPickle):
                 high=(1.0 + self.model_rand_scale("w_viscosity"))
                 * self._initial_medium_viscosity,
             )
-            # gravity is negative
-            self.model.opt.gravity[2] = self.np_random.uniform(
-                low=(1.0 + self.model_rand_scale("w_gravity"))
-                * self._initial_gravity[2],
-                high=(1.0 - self.model_rand_scale("w_gravity"))
-                * self._initial_gravity[2],
-            )
-            self.model.opt.gravity[:2] = np.clip(
-                self.np_random.normal(
-                    loc=0.0,
-                    scale=self.model_rand_scale("w_gravity") * self._max_xy_gravity,
-                    size=2,
-                ),
-                -self._max_xy_gravity,
-                self._max_xy_gravity,
+            self.model.opt.gravity = self._initial_gravity + self.np_random.normal(
+                loc=0.0,
+                scale=self.model_rand_scale("w_gravity"),
+                size=self.model.opt.gravity.shape,
             )
             # ignore wind in Z axis
-            self.model.opt.wind[:2] = np.clip(
-                self.np_random.normal(
-                    loc=0.0,
-                    scale=self.model_rand_scale("w_wind") * self._max_wind,
-                    size=2,
-                ),
-                -self._max_wind,
-                self._max_wind,
+            self.model.opt.wind[:2] = self._initial_medium_wind[
+                :2
+            ] + self.np_random.normal(
+                loc=0.0,
+                scale=self.model_rand_scale("w_wind"),
+                size=self.model.opt.wind[:2].shape,
             )
 
             self.model.geom_friction = self.np_random.uniform(
@@ -798,7 +785,7 @@ class OrpheusEnv(mujoco_env.MujocoEnv, utils.EzPickle):
                 size=self.model.body_mass.shape[0],
             )
         else:
-            self.model.opt.timestep = self._initial_timestep
+            self.frame_skip = self._initial_timestep
             self.model.opt.density = self._initial_medium_density
             self.model.opt.viscosity = self._initial_medium_viscosity
             self.model.opt.gravity = self._initial_gravity
@@ -1031,8 +1018,20 @@ class OrpheusLocomotionEnv(goal_reaching_env.GoalReachingEnv, OrpheusEnv):  # ty
         flat_spawn_radius: float = 0.0,
         velocity_limit: float = 3.0 * 2.0 * np.pi,
         velocity_ramp_step: float = 5.0 * 2.0 * np.pi,
-        model_randomization_ratio: float = 0.5,
-        model_randomization_scales: Tuple[float, ...] = (0.5,) * 11,
+        model_randomization_ratio: float = 0.7,
+        model_randomization_scales: Tuple[float, ...] = (
+            0.6,
+            1.0,
+            1.0,
+            0.4,
+            1.0,
+            0.25,
+            1.0,
+            1.0,
+            0.5,
+            0.5,
+            0.5,
+        ),
         obs_random_noise_scales: Tuple[float, ...] = (
             0.00002,
             0.002,
