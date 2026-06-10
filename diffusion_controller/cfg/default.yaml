@@ -16,6 +16,7 @@ max_time: 3600 # in seconds
 observation_history_len: 5
 action_ema_beta: 0.0
 use_obs_history: True
+eval_use_learned_embedding: True
 
 artifact: null
 finetune: False

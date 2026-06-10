@@ -168,12 +168,16 @@ def main(cfg: DictConfig):
         load_model(agent.critic, "critic", cfg)
         if cfg.algo.obs_norm:
             load_model(agent.obs_rms, "obs_rms", cfg)
+        if is_multimodal_policy and cfg.algo.use_embedding:
+            load_model(agent.embedder, "embedder", cfg)
 
     logger.info(f"params actor: {count_params(agent.actor, depth=1)}")
     logger.info(f"params critic: {count_params(agent.critic, depth=1)}")
     logger.info(f"params intrinsic: {count_params(agent.intrinsic.rnd_model, depth=1)}")
     if cfg.algo.obs_norm:
         logger.info(f"params obs_rms: {count_params(agent.obs_rms, depth=1)}")
+    if is_multimodal_policy and cfg.algo.use_embedding:
+        logger.info(f"params embedder: {count_params(agent.embedder, depth=1)}")
 
     global_steps = 0
     agent.reset_agent()
@@ -216,6 +220,7 @@ def main(cfg: DictConfig):
             max_step = eval_env.max_episode_length
             actor = agent.actor
             normalizer = agent.obs_rms
+            embedder = agent.embedder if is_multimodal_policy else None
             return_tracker = Tracker(num_envs)
             step_tracker = Tracker(num_envs)
             current_returns = torch.zeros(
@@ -251,12 +256,17 @@ def main(cfg: DictConfig):
                             action = actor(normalizer.normalize(obs), obs_hist)
                         else:
                             if is_multimodal_policy:
-                                # add random embedding [zeros]
+                                # add random embedding [zeros] and predicted mode embeddings
                                 obs = add_embedding(
                                     obs,
                                     torch.zeros(
                                         cfg.algo.embedding_dim, device=obs.device
                                     ),
+                                    p=agent.p,
+                                    modes=embedder(obs)
+                                    if cfg.algo.use_embedding
+                                    and cfg.eval_use_learned_embedding
+                                    else [],
                                 )
                             action = actor(obs, obs_hist).detach()
 
@@ -291,10 +301,15 @@ def main(cfg: DictConfig):
                         action = actor(normalizer.normalize(obs), obs_hist)
                     else:
                         if is_multimodal_policy:
-                            # add random embedding [zeros]
+                            # add random embedding [zeros] and predicted mode embeddings
                             obs = add_embedding(
                                 obs,
                                 torch.zeros(cfg.algo.embedding_dim, device=obs.device),
+                                p=agent.p,
+                                modes=embedder(obs)
+                                if cfg.algo.use_embedding
+                                and cfg.eval_use_learned_embedding
+                                else [],
                             )
                         action = actor(obs, obs_hist).detach()
                 next_obs, reward, done, next_obs_hist, _ = eval_env.step(action)
@@ -355,6 +370,9 @@ def main(cfg: DictConfig):
                     actor=actor.state_dict(),
                     critic=Q_dicts,
                     rms=normalizer.get_states() if cfg.algo.obs_norm else None,
+                    embedder=embedder.state_dict()
+                    if is_multimodal_policy and cfg.algo.use_embedding
+                    else None,
                     ret_max=f"{ret_mean}",
                     embedding=agent.diffusion_buffer.embeddings
                     if is_multimodal_policy
@@ -374,6 +392,9 @@ def main(cfg: DictConfig):
                     actor=actor.state_dict(),
                     critic=Q_dicts,
                     rms=normalizer.get_states() if cfg.algo.obs_norm else None,
+                    embedder=embedder.state_dict()
+                    if is_multimodal_policy and cfg.algo.use_embedding
+                    else None,
                     ret_max=f"{ret_mean}",
                     embedding=agent.diffusion_buffer.embeddings
                     if is_multimodal_policy
