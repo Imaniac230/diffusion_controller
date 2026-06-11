@@ -46,5 +46,5 @@ num_atoms: 51
 
 cluster_threshold: null
 use_downsampling: False
-use_embedding: False
+use_embedding: True
 embedding_dim: 5
