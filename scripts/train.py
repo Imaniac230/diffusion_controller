@@ -20,7 +20,7 @@ from ddiffpg.utils.common import (
     capture_keyboard_interrupt,
     Tracker,
 )
-from ddiffpg.utils.plot_util import plot_hierarchy, plot_goals
+from ddiffpg.utils.plot_util import plot_hierarchy, plot_goals, plot_wheel_cluster
 from ddiffpg.utils.torch_util import add_embedding
 from ddiffpg.utils.stats import visualize
 
@@ -355,10 +355,22 @@ def main(cfg: DictConfig):
                 if is_multimodal_policy:
                     if agent.diffusion_buffer.plot is not None:
                         traj_list, clusters, Z = agent.diffusion_buffer.plot
+                        cluster_img = plot_wheel_cluster(traj_list, clusters)
+                        # cluster_img = wandb.Image(cluster_img)
+                        # wandb.log({'cluster': cluster_img})
+                        Image.fromarray(cluster_img).save("images/cluster.png")
                         if Z is not None:
                             print("Hierarchy threshold:", 0.7 * max(Z[:, 2]))
                             hierarchy_img = plot_hierarchy(Z)
                             Image.fromarray(hierarchy_img).save("images/hierarchy.png")
+                    if agent.diffusion_buffer.unsuccess_plot is not None:
+                        traj_list, clusters = agent.diffusion_buffer.unsuccess_plot
+                        cluster_img = plot_wheel_cluster(traj_list, clusters)
+                        # cluster_img = wandb.Image(cluster_img)
+                        # wandb.log({'unsuccess_cluster': cluster_img})
+                        Image.fromarray(cluster_img).save(
+                            "images/unsuccess_cluster.png"
+                        )
 
                     Q_dicts = []
                     for Q in agent.diffusion_buffer.Qs:
