@@ -339,6 +339,7 @@ def main(cfg: DictConfig):
                     np.concatenate(achieved_goals, axis=0),
                     x_lim=(-cfg.env.goal_max_linear, cfg.env.goal_max_linear),
                     y_lim=(-cfg.env.goal_max_angular, cfg.env.goal_max_angular),
+                    norm=single_env.unwrapped._norm_success_limit,
                 )
                 Image.fromarray(img).save("images/eval_map.png")
 
@@ -355,7 +356,7 @@ def main(cfg: DictConfig):
                 if is_multimodal_policy:
                     if agent.diffusion_buffer.plot is not None:
                         traj_list, clusters, Z = agent.diffusion_buffer.plot
-                        cluster_img = plot_wheel_cluster(traj_list, clusters)
+                        cluster_img = plot_wheel_cluster(traj_list, clusters, True)
                         # cluster_img = wandb.Image(cluster_img)
                         # wandb.log({'cluster': cluster_img})
                         Image.fromarray(cluster_img).save("images/cluster.png")
@@ -365,7 +366,7 @@ def main(cfg: DictConfig):
                             Image.fromarray(hierarchy_img).save("images/hierarchy.png")
                     if agent.diffusion_buffer.unsuccess_plot is not None:
                         traj_list, clusters = agent.diffusion_buffer.unsuccess_plot
-                        cluster_img = plot_wheel_cluster(traj_list, clusters)
+                        cluster_img = plot_wheel_cluster(traj_list, clusters, False)
                         # cluster_img = wandb.Image(cluster_img)
                         # wandb.log({'unsuccess_cluster': cluster_img})
                         Image.fromarray(cluster_img).save(
