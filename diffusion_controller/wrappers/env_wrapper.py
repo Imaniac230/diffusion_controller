@@ -81,6 +81,15 @@ class EnvWrapper:
         info_ret = {"time_outs": timeouts, "success": successes}
         if "successful_goals" in infos:
             self.successful_goals = infos["successful_goals"]
+        # NOTE: Doing the same 'final_info' extraction to always preserve the correct accumulation counts for all
+        # environments and avoid zeroing out terminated or truncated ones.
+        if np.any(dones) and "final_info" in infos:
+            self.successful_goals[infos["_final_info"]] = np.array(
+                [
+                    info["successful_goals"]
+                    for info in infos["final_info"][infos["_final_info"]]
+                ]
+            )
         return (
             self.cast(next_observations, dtype=torch.float32),
             self.cast(rewards),
