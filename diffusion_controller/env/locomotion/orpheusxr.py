@@ -164,6 +164,7 @@ class OrpheusEnv(mujoco_env.MujocoEnv, utils.EzPickle):
         velocity_limit: float = 20.0,
         velocity_ramp_step: float = 1.57,
         model_randomization_ratio: float = 0.5,
+        last_success_init_ratio: float = 0.25,
         model_randomization_scales: Tuple[float, ...] = (0.3,) * 11,
         obs_random_noise_scales: Tuple[float, ...] = (
             0.00002,
@@ -214,6 +215,7 @@ class OrpheusEnv(mujoco_env.MujocoEnv, utils.EzPickle):
             velocity_limit,
             velocity_ramp_step,
             model_randomization_ratio,
+            last_success_init_ratio,
             model_randomization_scales,
             obs_random_noise_scales,
             non_zero_reset,
@@ -259,6 +261,7 @@ class OrpheusEnv(mujoco_env.MujocoEnv, utils.EzPickle):
         self._constrained_action_sample_percent = constrained_action_sample_percent
         self._flat_spawn_radius = flat_spawn_radius
         self._model_randomization_ratio = model_randomization_ratio
+        self._last_success_init_ratio = last_success_init_ratio
         self._model_randomization_scales = model_randomization_scales
         self._obs_random_noise_scales = obs_random_noise_scales
 
@@ -319,6 +322,7 @@ class OrpheusEnv(mujoco_env.MujocoEnv, utils.EzPickle):
             default_camera_config={"distance": 3 * self._terrain_height_range[1]},
             **kwargs,
         )
+        self.last_success_qvel = self.init_qvel.copy()
 
         self._terrain_configured: bool = False
 
@@ -647,7 +651,13 @@ class OrpheusEnv(mujoco_env.MujocoEnv, utils.EzPickle):
             self.reset_terrain()
 
         qpos = self.init_qpos.copy()
-        qvel = self.init_qvel.copy()
+        if self.np_random.choice(
+            [True, False],
+            p=[self._last_success_init_ratio, 1.0 - self._last_success_init_ratio],
+        ):
+            qvel = self.last_success_qvel.copy()
+        else:
+            qvel = self.init_qvel.copy()
         if self._random_init:
             qpos += self.np_random.uniform(
                 low=-self._reset_noise_scale,
@@ -908,6 +918,9 @@ class OrpheusEnv(mujoco_env.MujocoEnv, utils.EzPickle):
         velocity[0:3] = self.base_transform[0:3, 0:3].T @ velocity[0:3]
         return velocity
 
+    def update_success_data(self):
+        self.last_success_qvel = self.data.qvel.copy()
+
 
 @dataclass
 class OrpheusLocomotionConfig:
@@ -938,6 +951,7 @@ class OrpheusLocomotionConfig:
     velocity_limit: float = 0
     velocity_ramp_step: float = 0
     model_randomization_ratio: float = 0
+    last_success_init_ratio: float = 0
     model_randomization_scales: Tuple[float, ...] = (0,)
     obs_random_noise_scales: Tuple[float, ...] = (0,)
     non_zero_reset: bool = False
@@ -1019,6 +1033,7 @@ class OrpheusLocomotionEnv(goal_reaching_env.GoalReachingEnv, OrpheusEnv):  # ty
         velocity_limit: float = 3.0 * 2.0 * np.pi,
         velocity_ramp_step: float = 5.0 * 2.0 * np.pi,
         model_randomization_ratio: float = 0.7,
+        last_success_init_ratio: float = 0.0,
         model_randomization_scales: Tuple[float, ...] = (
             0.6,
             1.0,
@@ -1106,6 +1121,7 @@ class OrpheusLocomotionEnv(goal_reaching_env.GoalReachingEnv, OrpheusEnv):  # ty
             velocity_limit=velocity_limit,
             velocity_ramp_step=velocity_ramp_step,
             model_randomization_ratio=model_randomization_ratio,
+            last_success_init_ratio=last_success_init_ratio,
             model_randomization_scales=model_randomization_scales,
             obs_random_noise_scales=obs_random_noise_scales[:-2],
             non_zero_reset=non_zero_reset,
@@ -1178,6 +1194,7 @@ class OrpheusLocomotionEnv(goal_reaching_env.GoalReachingEnv, OrpheusEnv):  # ty
             velocity_limit=velocity_limit,
             velocity_ramp_step=velocity_ramp_step,
             model_randomization_ratio=model_randomization_ratio,
+            last_success_init_ratio=last_success_init_ratio,
             model_randomization_scales=model_randomization_scales,
             obs_random_noise_scales=obs_random_noise_scales,
             non_zero_reset=non_zero_reset,

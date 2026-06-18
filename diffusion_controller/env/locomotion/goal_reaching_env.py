@@ -519,6 +519,7 @@ class GoalReachingEnv(object):
         terminated = False
         self._successful = info["success"]
         if self._successful:
+            self.update_success_data()
             if self._continuing_task:
                 self._goal_scheduler.new_goal(success=True)
             else:
