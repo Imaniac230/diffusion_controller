@@ -24,7 +24,7 @@ noise:
   decay: null #  "exp" and "linear"
   exp_decay_rate: 0.99
   lin_decay_iters: 10000
-  std_max: 0.6
+  std_max: 0.4
   std_min: 0.05
   shuffle_std: False
   tgt_pol_std: 0.8

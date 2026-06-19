@@ -651,6 +651,11 @@ class OrpheusEnv(mujoco_env.MujocoEnv, utils.EzPickle):
             self.reset_terrain()
 
         qpos = self.init_qpos.copy()
+        qpos[2] += self._hfield_z_pos_offset
+        qpos[3:7] = (
+            R.from_quat(qpos[3:7], scalar_first=True)
+            * R.from_quat(self._hfield_quat_offset, scalar_first=True)
+        ).as_quat(scalar_first=True)
         if self.np_random.choice(
             [True, False],
             p=[self._last_success_init_ratio, 1.0 - self._last_success_init_ratio],
@@ -672,8 +677,6 @@ class OrpheusEnv(mujoco_env.MujocoEnv, utils.EzPickle):
         #     reset_location = self._get_reset_location()
         #     qpos[:2] = reset_location
 
-        qpos[2] += self._hfield_z_pos_offset * 1.05
-
         self.set_state(qpos, qvel)
 
         return self._get_obs(np.zeros(self.action_space.shape))
@@ -682,6 +685,8 @@ class OrpheusEnv(mujoco_env.MujocoEnv, utils.EzPickle):
         # create a random height field
         nrow = int(self.model.hfield_nrow.copy()[0])
         ncol = int(self.model.hfield_ncol.copy()[0])
+        y_center = nrow // 2
+        x_center = ncol // 2
         height = self.np_random.uniform(
             low=self._terrain_height_range[0], high=self._terrain_height_range[1]
         )
@@ -694,9 +699,7 @@ class OrpheusEnv(mujoco_env.MujocoEnv, utils.EzPickle):
         # smoothly blend in the origin
         if self._flat_spawn_radius:
             y_idx, x_idx = np.ogrid[:nrow, :ncol]
-            dist_field = np.sqrt(
-                (y_idx - (nrow // 2)) ** 2 + (x_idx - (ncol // 2)) ** 2
-            )
+            dist_field = np.sqrt((y_idx - y_center) ** 2 + (x_idx - x_center) ** 2)
             origin_taper = (dist_field - self._flat_spawn_radius) / max(
                 feature_size, self._flat_spawn_radius
             )
@@ -704,9 +707,39 @@ class OrpheusEnv(mujoco_env.MujocoEnv, utils.EzPickle):
         # normalize to the range [0 1]
         field -= field.min()
         field /= field.max()
-        self._hfield_z_pos_offset: float = field[nrow // 2, ncol // 2] * height
         self.model.hfield_size[0, 2] = height
         self.model.hfield_data = field.flat[:]
+
+        # compute required position and orientation offsets at origin
+        self._hfield_z_pos_offset: float = (
+            field[y_center, x_center] * height
+        ) + self.model.hfield_size[0, 3]
+        # NOTE: Body sizes appear to be in reversed order: Z, Y, X
+        x_sample_size = self.model.geom_size[1, 2]
+        y_sample_size = self.model.geom_size[1, 1]
+        x_sample_idx = int(x_sample_size * ncol / (2.0 * self.model.hfield_size[0, 0]))
+        y_sample_idx = int(y_sample_size * nrow / (2.0 * self.model.hfield_size[0, 1]))
+        self._hfield_quat_offset = R.from_euler(
+            "yx",
+            [
+                -np.arctan(
+                    (
+                        field[y_center, x_center + x_sample_idx]
+                        - field[y_center, x_center - x_sample_idx]
+                    )
+                    * height
+                    / (2.0 * x_sample_size)
+                ),
+                np.arctan(
+                    (
+                        field[y_center + y_sample_idx, x_center]
+                        - field[y_center - y_sample_idx, x_center]
+                    )
+                    * height
+                    / (2.0 * y_sample_size)
+                ),
+            ],
+        ).as_quat(scalar_first=True)
         self._terrain_configured = True
         if self.render_mode == "human" and self.mujoco_renderer.viewer is not None:
             import mujoco
