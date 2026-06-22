@@ -1066,7 +1066,7 @@ class OrpheusLocomotionEnv(goal_reaching_env.GoalReachingEnv, OrpheusEnv):  # ty
         velocity_limit: float = 3.0 * 2.0 * np.pi,
         velocity_ramp_step: float = 5.0 * 2.0 * np.pi,
         model_randomization_ratio: float = 0.7,
-        last_success_init_ratio: float = 0.0,
+        last_success_init_ratio: float = 0.05,
         model_randomization_scales: Tuple[float, ...] = (
             0.6,
             1.0,
