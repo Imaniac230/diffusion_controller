@@ -25,7 +25,12 @@ def play(args):
 
     # rng = np.random.default_rng()
 
-    def goal(np_random=None, max_linear: float = 1.0, max_angular: float = 2.0):
+    def goal(
+        np_random=None,
+        max_linear: float = 1.0,
+        max_angular: float = 2.0,
+        lower_bound: float = 0.1,
+    ):
         return (
             np.array([args.linear, args.angular]),
             [True, False, False, False, False, True],

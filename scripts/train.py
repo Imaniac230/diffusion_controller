@@ -5,6 +5,7 @@ import datetime
 import time
 import dataclasses
 import gymnasium as gym
+import numpy as np
 from itertools import count
 from loguru import logger
 from omegaconf import DictConfig
@@ -79,7 +80,6 @@ def main(cfg: DictConfig):
 
     logger.info(f"Creating {cfg.num_envs} '{cfg.env.name}' environments.")
     from typing import List, Tuple
-    import numpy as np
 
     def constant_goal_sampler(
         np_random,
