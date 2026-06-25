@@ -342,6 +342,7 @@ class GoalReachingEnv(object):
         continuing_task: bool = False,
         use_goal_curriculum: bool = False,
         piecewise_linear_reward: bool = True,
+        use_goal_direction_in_observation: bool = False,
         obs_add_random_noise: bool = False,
     ):
         assert self.BASE_ENV is not None, "Must be specified by child class."
@@ -362,6 +363,7 @@ class GoalReachingEnv(object):
         self._sparse_reward = sparse_reward
         self._continuing_task = continuing_task
         self._piecewise_linear_reward = piecewise_linear_reward
+        self._use_goal_direction_in_observation = use_goal_direction_in_observation
         self._obs_add_random_noise = obs_add_random_noise
 
         self._goal_obs_noise_idx = ["linear", "angular"]
@@ -536,8 +538,6 @@ class GoalReachingEnv(object):
     def _get_obs(self, action):
         base_observations = self.BASE_ENV._get_obs(self, action)
 
-        # TODO(goal-direction): using a simple goal diff as in original DDiffPG,
-        # check if there is any meaningful impact if we use the goal directly and use it like in HER.
         goal_direction = self.goal - self.achieved_goal
         if self._obs_add_random_noise:
             # TODO(goal-obs-noise): this will only work with the differential goal mode,
@@ -559,8 +559,11 @@ class GoalReachingEnv(object):
             print(f"goal desired:   {[f'{g:.9f}' for g in self.goal]}")
             print()
 
+        goal_observations = (
+            goal_direction if self._use_goal_direction_in_observation else self.goal
+        )
         return {
-            "observation": np.concatenate([base_observations, goal_direction]),
+            "observation": np.concatenate([base_observations, goal_observations]),
             "achieved_goal": self.achieved_goal,
             "desired_goal": self.goal,
         }

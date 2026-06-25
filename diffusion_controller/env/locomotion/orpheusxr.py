@@ -1019,6 +1019,7 @@ class OrpheusLocomotionConfig:
     continuing_task: bool = False
     use_goal_curriculum: bool = False
     piecewise_linear_reward: bool = False
+    use_goal_direction_in_observation: bool = False
     goal_mask: Tuple[bool, bool, bool, bool, bool, bool] = (
         False,
         False,
@@ -1123,6 +1124,7 @@ class OrpheusLocomotionEnv(goal_reaching_env.GoalReachingEnv, OrpheusEnv):  # ty
         continuing_task: bool = False,
         use_goal_curriculum: bool = False,
         piecewise_linear_reward: bool = False,
+        use_goal_direction_in_observation: bool = False,
         **kwargs,
     ):
         OrpheusEnv.__init__(
@@ -1196,6 +1198,7 @@ class OrpheusLocomotionEnv(goal_reaching_env.GoalReachingEnv, OrpheusEnv):  # ty
             continuing_task=continuing_task,
             use_goal_curriculum=use_goal_curriculum,
             piecewise_linear_reward=piecewise_linear_reward,
+            use_goal_direction_in_observation=use_goal_direction_in_observation,
             obs_add_random_noise=obs_add_random_noise,
         )
 
@@ -1262,6 +1265,7 @@ class OrpheusLocomotionEnv(goal_reaching_env.GoalReachingEnv, OrpheusEnv):  # ty
             continuing_task=continuing_task,
             use_goal_curriculum=use_goal_curriculum,
             piecewise_linear_reward=piecewise_linear_reward,
+            use_goal_direction_in_observation=use_goal_direction_in_observation,
             goal_mask=tuple(self.goal_mask),  # type: ignore
             goal_curriculum_schedule=tuple(self.goal_curriculum_schedule),  # type: ignore
             model_randomization_idx=tuple(self._model_rand_idx),  # type: ignore

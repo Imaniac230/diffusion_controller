@@ -105,6 +105,7 @@ def main(cfg: DictConfig):
         velocity_ramp_step=cfg.env.velocity_ramp_step,
         goal_max_linear=cfg.env.goal_max_linear,
         goal_max_angular=cfg.env.goal_max_angular,
+        use_goal_direction_in_observation=cfg.env.use_goal_direction_in_observation,
     )
     # NOTE: Vector env will automatically call reset() on terminated or truncated to each single underlying env.
     env = EnvWrapper(
@@ -121,6 +122,7 @@ def main(cfg: DictConfig):
             velocity_ramp_step=cfg.env.velocity_ramp_step,
             goal_max_linear=cfg.env.goal_max_linear,
             goal_max_angular=cfg.env.goal_max_angular,
+            use_goal_direction_in_observation=cfg.env.use_goal_direction_in_observation,
             num_envs=cfg.num_envs,
         ),
         observation_history_len=cfg.observation_history_len,
@@ -142,6 +144,7 @@ def main(cfg: DictConfig):
             velocity_ramp_step=cfg.env.velocity_ramp_step,
             goal_max_linear=cfg.env.goal_max_linear,
             goal_max_angular=cfg.env.goal_max_angular,
+            use_goal_direction_in_observation=cfg.env.use_goal_direction_in_observation,
             continuing_task=False,
             use_goal_curriculum=False,
             num_envs=cfg.eval_num_envs,
