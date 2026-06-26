@@ -15,8 +15,10 @@ class EnvWrapper:
         use_observation_history=False,
         eval_mode=False,
         device="cuda",
+        seed=None,
     ):
         self.env = env
+        self.env.action_space.seed(seed)  # for initial action sampling warm-up
         self.use_history = use_observation_history
         self.observation_tracker = ObservationTracker(
             self.env.observation_space["observation"],

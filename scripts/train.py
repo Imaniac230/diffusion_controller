@@ -129,6 +129,7 @@ def main(cfg: DictConfig):
         action_ema_beta=cfg.action_ema_beta,
         use_observation_history=cfg.use_obs_history,
         device=cfg.device,
+        seed=cfg.seed,
     )
     eval_env = EnvWrapper(
         gym.make_vec(
@@ -183,9 +184,10 @@ def main(cfg: DictConfig):
         logger.info(f"params embedder: {count_params(agent.embedder, depth=1)}")
 
     global_steps = 0
-    agent.reset_agent()
+    agent.reset_agent(seed=cfg.seed)
     ret_max = float("-inf")
     checkpoint_target: float = 10.0
+    eval_episode: int = 0
 
     if is_off_policy and not is_multimodal_policy:
         memory = ReplayBuffer(
@@ -233,7 +235,8 @@ def main(cfg: DictConfig):
                 num_envs, dtype=torch.float32, device=cfg.device
             )
             desired_goals, achieved_goals = [], []
-            obs, obs_hist = eval_env.reset()
+            obs, obs_hist = eval_env.reset(seed=cfg.seed + cfg.num_envs + eval_episode)
+            eval_episode += 1
             desired_goals.append(obs["desired_goal"].cpu().numpy())
             achieved_goals.append(obs["achieved_goal"].cpu().numpy())
             obs = obs["observation"]
