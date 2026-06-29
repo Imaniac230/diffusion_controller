@@ -1269,5 +1269,5 @@ class OrpheusLocomotionEnv(goal_reaching_env.GoalReachingEnv, OrpheusEnv):  # ty
             goal_mask=tuple(self.goal_mask),  # type: ignore
             goal_curriculum_schedule=tuple(self.goal_curriculum_schedule),  # type: ignore
             model_randomization_idx=tuple(self._model_rand_idx),  # type: ignore
-            obs_random_noise_idx=tuple(self._obs_noise_idx),  # type: ignore
+            obs_random_noise_idx=tuple(self._obs_noise_idx + self._goal_obs_noise_idx),  # type: ignore
         )
