@@ -1,0 +1,874 @@
+import json
+import os
+from loguru import logger
+from omegaconf import OmegaConf
+from pathlib import Path
+from typing import List, Tuple
+from copy import deepcopy
+import numpy as np
+import seaborn as sns
+import sys
+
+# NOTE: Force using the pip matplotlib version to avoid the stupid conflicts.
+# We cannot simply remove the apt version, since some ROS packages depend on it
+# and we don't want to setup virtualenv just for this crap.
+for mod in list(sys.modules):
+    if mod.startswith("mpl_toolkits"):
+        del sys.modules[mod]
+sys.path.remove("/usr/lib/python3/dist-packages")
+import matplotlib.pyplot as plt  # noqa: E402
+from matplotlib.ticker import EngFormatter  # noqa: E402
+from matplotlib.patches import Rectangle  # noqa: E402
+from mpl_toolkits.axes_grid1.inset_locator import inset_axes  # noqa: E402
+
+
+sns.set_theme()
+
+
+def fill_length(data: List[np.ndarray]) -> List[np.ndarray]:
+    out = deepcopy(data)
+
+    max_len: int = 0
+    for d in data:
+        if len(d) > max_len:
+            max_len = len(d)
+
+    for idx, d in enumerate(data):
+        if len(d) < max_len:
+            out[idx] = np.concatenate([d, np.ones(max_len - len(d)) * d[-1]])
+
+    return out
+
+
+def to_axes(
+    x: List[np.ndarray],
+    y: List[np.ndarray],
+    step_scale: float = 1,
+    std_scale: float = 1,
+    y_div: int = 1,
+) -> Tuple[np.ndarray, Tuple[np.ndarray, np.ndarray]]:
+    if x:
+        x = fill_length(x)
+        x = np.stack(x)
+        x = x[0, :]
+        x = x[0 : int(round(step_scale * len(x)))]
+    else:
+        x = np.array(x)
+
+    if y:
+        y = fill_length(y)
+        y = np.stack(y)
+        y_mean = y.mean(axis=0)
+        y_std = y.std(axis=0)
+        y_mean = y_mean[0 : int(round(step_scale * len(y_mean)))]
+        y_std = y_std[0 : int(round(step_scale * len(y_std)))]
+        y_mean /= y_div
+        y_std /= y_div
+        y_std *= std_scale
+    else:
+        y_mean = y_std = np.array(y)
+
+    return x, (y_mean, y_std)
+
+
+def should_ignore(algo_path: str, algo_iter: str) -> bool:
+    if ("ignore" in algo_path) or ("ignore" in algo_iter):
+        return True
+    if "_goal_" in algo_iter:
+        return True
+    return False
+
+
+def parse_returns(path: str):
+    returns = dict()
+    for algo_path in os.listdir(path):
+        if algo_path == "images":
+            continue
+        returns[algo_path] = {"eval": [], "train": [], "cfg": []}
+        for algo_iter in os.listdir(Path(path, algo_path)):
+            if should_ignore(algo_path, algo_iter):
+                continue
+            log_file = Path(path, algo_path, algo_iter, "stats/stats.jsonl")
+            with open(log_file, "r") as f:
+                data = f.readlines()
+            data = [json.loads(line) for line in data]
+            cfg = OmegaConf.load(
+                Path(log_file).resolve().parent.parent.joinpath(".hydra/config.yaml")
+            )
+            # extract (step, val) items from data
+            returns_xy = {"eval": [], "train": []}
+            for d in data:
+                if "eval/return" in d:
+                    returns_xy["eval"].append((d["global_steps"], d["eval/return"]))
+                if "train/return" in d:
+                    returns_xy["train"].append((d["global_steps"], d["train/return"]))
+            # unpack the list of tuples to tuple of lists
+            for k, v in returns_xy.items():
+                returns_xy[k] = list(zip(*v))
+            returns[algo_path]["eval"].append(returns_xy["eval"])
+            returns[algo_path]["train"].append(returns_xy["train"])
+            returns[algo_path]["cfg"].append(cfg)
+    return returns
+
+
+def parse_grads(path: str):
+    grads = dict()
+    for algo_path in os.listdir(path):
+        if algo_path == "images":
+            continue
+        grads[algo_path] = {
+            "actor": [],
+            "critic": [],
+            "dynamic": [],
+            "embedding": [],
+            "cfg": [],
+        }
+        for algo_iter in os.listdir(Path(path, algo_path)):
+            if should_ignore(algo_path, algo_iter):
+                continue
+            log_file = Path(path, algo_path, algo_iter, "stats/stats.jsonl")
+            with open(log_file, "r") as f:
+                data = f.readlines()
+            data = [json.loads(line) for line in data]
+            cfg = OmegaConf.load(
+                Path(log_file).resolve().parent.parent.joinpath(".hydra/config.yaml")
+            )
+            # extract (step, val) items from data
+            grads_xy = {
+                "actor": [],
+                "critic": [],
+                "dynamic": [],
+                "embedding": [],
+            }
+            for d in data:
+                if "train/actor_grad" in d:
+                    grads_xy["actor"].append((d["global_steps"], d["train/actor_grad"]))
+                if "train/critic_grad" in d:
+                    grads_xy["critic"].append(
+                        (d["global_steps"], d["train/critic_grad"])
+                    )
+                if "train/dynamic_grad" in d:
+                    grads_xy["dynamic"].append(
+                        (d["global_steps"], d["train/dynamic_grad"])
+                    )
+                if "train/embedding_grad" in d:
+                    grads_xy["embedding"].append(
+                        (d["global_steps"], d["train/embedding_grad"])
+                    )
+            # unpack the list of tuples to tuple of lists
+            for k, v in grads_xy.items():
+                grads_xy[k] = list(zip(*v))
+            grads[algo_path]["actor"].append(grads_xy["actor"])
+            grads[algo_path]["critic"].append(grads_xy["critic"])
+            grads[algo_path]["dynamic"].append(grads_xy["dynamic"])
+            grads[algo_path]["embedding"].append(grads_xy["embedding"])
+            grads[algo_path]["cfg"].append(cfg)
+    return grads
+
+
+def parse_times(path: str):
+    times = dict()
+    for algo_path in os.listdir(path):
+        if algo_path == "images":
+            continue
+        times[algo_path] = {"total_time": [], "cfg": []}
+        for algo_iter in os.listdir(Path(path, algo_path)):
+            if should_ignore(algo_path, algo_iter):
+                continue
+            log_file = Path(path, algo_path, algo_iter, "stats/stats.jsonl")
+            with open(log_file, "r") as f:
+                data = f.readlines()
+            data = [json.loads(line) for line in data]
+            cfg = OmegaConf.load(
+                Path(log_file).resolve().parent.parent.joinpath(".hydra/config.yaml")
+            )
+            # extract (step, val) items from data
+            times_xy = {"total_time": []}
+            for d in data:
+                if "total_time" in d:
+                    times_xy["total_time"].append((d["global_steps"], d["total_time"]))
+            # unpack the list of tuples to tuple of lists
+            for k, v in times_xy.items():
+                times_xy[k] = list(zip(*v))
+            times[algo_path]["total_time"].append(times_xy["total_time"])
+            times[algo_path]["cfg"].append(cfg)
+    return times
+
+
+def parse_actions(path: str):
+    actions = dict()
+    for algo_path in os.listdir(path):
+        if algo_path == "images":
+            continue
+        actions[algo_path] = {"mean_action": [], "cfg": []}
+        for algo_iter in os.listdir(Path(path, algo_path)):
+            if should_ignore(algo_path, algo_iter):
+                continue
+            log_file = Path(path, algo_path, algo_iter, "stats/stats.jsonl")
+            with open(log_file, "r") as f:
+                data = f.readlines()
+            data = [json.loads(line) for line in data]
+            cfg = OmegaConf.load(
+                Path(log_file).resolve().parent.parent.joinpath(".hydra/config.yaml")
+            )
+            # extract (step, val) items from data
+            actions_xy = {"mean_action": []}
+            for d in data:
+                if "train/mean_action" in d:
+                    actions_xy["mean_action"].append(
+                        (d["global_steps"], d["train/mean_action"])
+                    )
+            # unpack the list of tuples to tuple of lists
+            for k, v in actions_xy.items():
+                actions_xy[k] = list(zip(*v))
+            actions[algo_path]["mean_action"].append(actions_xy["mean_action"])
+            actions[algo_path]["cfg"].append(cfg)
+    return actions
+
+
+def parse_lengths(path: str):
+    lengths = dict()
+    for algo_path in os.listdir(path):
+        if algo_path == "images":
+            continue
+        lengths[algo_path] = {"eval": [], "train": [], "cfg": []}
+        for algo_iter in os.listdir(Path(path, algo_path)):
+            if should_ignore(algo_path, algo_iter):
+                continue
+            log_file = Path(path, algo_path, algo_iter, "stats/stats.jsonl")
+            with open(log_file, "r") as f:
+                data = f.readlines()
+            data = [json.loads(line) for line in data]
+            cfg = OmegaConf.load(
+                Path(log_file).resolve().parent.parent.joinpath(".hydra/config.yaml")
+            )
+            # extract (step, val) items from data
+            lengths_xy = {"eval": [], "train": []}
+            for d in data:
+                if "eval/episode_length" in d:
+                    lengths_xy["eval"].append(
+                        (d["global_steps"], d["eval/episode_length"])
+                    )
+                if "train/episode_length" in d:
+                    lengths_xy["train"].append(
+                        (d["global_steps"], d["train/episode_length"])
+                    )
+            # unpack the list of tuples to tuple of lists
+            for k, v in lengths_xy.items():
+                lengths_xy[k] = list(zip(*v))
+            lengths[algo_path]["eval"].append(lengths_xy["eval"])
+            lengths[algo_path]["train"].append(lengths_xy["train"])
+            lengths[algo_path]["cfg"].append(cfg)
+    return lengths
+
+
+def parse_goals(path: str):
+    goals = dict()
+    for algo_path in os.listdir(path):
+        if algo_path == "images":
+            continue
+        goals[algo_path] = {"eval": [], "train": [], "cfg": []}
+        for algo_iter in os.listdir(Path(path, algo_path)):
+            if should_ignore(algo_path, algo_iter):
+                continue
+            log_file = Path(path, algo_path, algo_iter, "stats/stats.jsonl")
+            with open(log_file, "r") as f:
+                data = f.readlines()
+            data = [json.loads(line) for line in data]
+            cfg = OmegaConf.load(
+                Path(log_file).resolve().parent.parent.joinpath(".hydra/config.yaml")
+            )
+            # extract (step, val) items from data
+            goals_xy = {"eval": [], "train": []}
+            for d in data:
+                if "eval/successful_goals" in d:
+                    goals_xy["eval"].append(
+                        (d["global_steps"], d["eval/successful_goals"])
+                    )
+                if "train/successful_goals" in d:
+                    goals_xy["train"].append(
+                        (d["global_steps"], d["train/successful_goals"])
+                    )
+            # unpack the list of tuples to tuple of lists
+            for k, v in goals_xy.items():
+                goals_xy[k] = list(zip(*v))
+            goals[algo_path]["eval"].append(goals_xy["eval"])
+            goals[algo_path]["train"].append(goals_xy["train"])
+            goals[algo_path]["cfg"].append(cfg)
+    return goals
+
+
+def plot(ax, x, y, y_mean, y_std, color: str, label: str, split: bool):
+    if split:
+        for i, _ in enumerate(y):
+            ax.plot(
+                x[i],
+                y[i],
+                label=label,
+                linestyle="-",
+                color=color,
+            )
+    else:
+        if (len(x) != 0) and (len(y_mean) != 0) and (len(y_std) != 0):
+            ax.plot(x, y_mean, label=label, linestyle="-", color=color)
+            ax.fill_between(x, y_mean - y_std, y_mean + y_std, color=color, alpha=alpha)
+
+
+def parse_and_plot(args, ax, data, data_type: str, std_scale: float, y_div: int):
+    Path(args.path, "images").mkdir(parents=True, exist_ok=True)
+    num_envs: int = 0
+    num_seeds: int = 0
+    for _algo_path, d in data:
+        x_xattn, x_adaln, x_mlp = [], [], []
+        y_xattn, y_adaln, y_mlp = [], [], []
+        y_xattn_mean, y_adaln_mean, y_mlp_mean = [], [], []
+        y_xattn_std, y_adaln_std, y_mlp_std = [], [], []
+        algo_name: str = ""
+        for idx, cfg in enumerate(d["cfg"]):
+            algo_name = cfg.algo.name
+            num_envs = cfg.eval_num_envs if data_type == "eval" else cfg.num_envs
+            x, y = d[data_type][idx]
+            if cfg.algo.name in algo_names[2:]:
+                x_mlp.append(np.array(x))
+                y_mlp.append(np.array(y))
+            elif cfg.algo.adaptive_layer_norm:
+                x_adaln.append(np.array(x))
+                y_adaln.append(np.array(y))
+            else:
+                x_xattn.append(np.array(x))
+                y_xattn.append(np.array(y))
+
+        if algo_name in algo_names[2:]:
+            if (num_seeds != 0) and (num_seeds != len(y_mlp)):
+                logger.warning(
+                    f"Unequal number of seeds (last: {num_seeds}, mlp: {len(y_mlp)}) !"
+                )
+            num_seeds = len(y_mlp)
+        else:
+            if ((num_seeds != 0) and (num_seeds != len(y_xattn))) or (
+                len(y_xattn) != len(y_adaln)
+            ):
+                logger.warning(
+                    f"Unequal number of seeds (last: {num_seeds}, xattn: {len(y_xattn)}, adaln: {len(y_adaln)}) !"
+                )
+            num_seeds = len(y_xattn)
+
+        if not args.split:
+            x_xattn, (y_xattn_mean, y_xattn_std) = to_axes(
+                x_xattn, y_xattn, std_scale=std_scale, y_div=y_div
+            )
+            x_adaln, (y_adaln_mean, y_adaln_std) = to_axes(
+                x_adaln, y_adaln, std_scale=std_scale, y_div=y_div
+            )
+            x_mlp, (y_mlp_mean, y_mlp_std) = to_axes(
+                x_mlp, y_mlp, std_scale=std_scale, y_div=y_div
+            )
+
+            if args.debug:
+                print(f"\t{algo_name}")
+                print(
+                    f"{data_type} -> x_xattn: {x_xattn.shape}, y_xattn: {y_xattn_mean.shape}, seeds: {len(y_xattn)}"
+                )
+                print(
+                    f"{data_type} -> x_adaln: {x_adaln.shape}, y_adaln: {y_adaln_mean.shape}, seeds: {len(y_adaln)}"
+                )
+                print(
+                    f"{data_type} -> x_mlp:   {x_mlp.shape}, y_mlp:   {y_mlp_mean.shape}, seeds: {len(y_mlp)}"
+                )
+
+        color = colors[algo_names.index(algo_name)]
+        plot(
+            ax=ax,
+            x=x_xattn,
+            y=y_xattn,
+            y_mean=y_xattn_mean,
+            y_std=y_xattn_std,
+            color=color[0],
+            label=algo_name + net_name["xattn"],
+            split=args.split,
+        )
+        plot(
+            ax=ax,
+            x=x_adaln,
+            y=y_adaln,
+            y_mean=y_adaln_mean,
+            y_std=y_adaln_std,
+            color=color[1],
+            label=algo_name + net_name["adaln"],
+            split=args.split,
+        )
+        plot(
+            ax=ax,
+            x=x_mlp,
+            y=y_mlp,
+            y_mean=y_mlp_mean,
+            y_std=y_mlp_std,
+            color=color[0],
+            label=algo_name + net_name["mlp"],
+            split=args.split,
+        )
+
+    ax.set_title(
+        rf"{'Evaluation' if data_type == 'eval' else 'Training'}"
+        "\n"
+        rf"$\mu\pm{std_scale}\sigma$, seeds: {num_seeds}, batch environments: {num_envs}",
+        fontsize=fontsize,
+    )
+
+
+def plot_returns(args):
+    # fig = plt.figure(figsize=(22, 10))
+    fig, ax = plt.subplots()
+    parse_and_plot(
+        args,
+        ax,
+        data=parse_returns(args.path).items(),
+        data_type=args.type,
+        std_scale=std_scale,
+        y_div=ret_max,
+    )
+    if args.split:
+        ax.grid(True, which="both", axis="both")
+    else:
+        ax.grid(True, which="both", axis="x")
+        ax.grid(True, which="major", axis="y")
+        ax.set_xlim(left=0)
+        # ax.set_ylim(0, 1)
+        leg = ax.legend(borderpad=0.05, labelspacing=0.2, fontsize=fontsize * 0.75)
+        for leg_line in leg.get_lines():
+            leg_line.set_linewidth(linewidth * 1.25)
+    ax.minorticks_on()
+    ax.tick_params(axis="x", labelsize=fontsize)
+    ax.tick_params(axis="y", labelsize=fontsize)
+    ax.xaxis.set_major_formatter(EngFormatter())
+    ax.set_ylabel("Average Return", fontsize=fontsize)
+    ax.set_xlabel("Training Steps", fontsize=fontsize)
+
+    # save the figure to file
+    figure_file = Path(
+        args.path,
+        "images",
+        f"algo_returns{'_split' if args.split else ''}.{file_format}",
+    )
+    fig.tight_layout()
+    fig.savefig(
+        fname=figure_file.as_posix(),
+        format=file_format,
+        bbox_inches="tight",
+        pad_inches=0.0,
+    )
+    logger.info(f"saved to: {figure_file}")
+    if not args.show:
+        plt.close()
+
+
+def plot_grads(args):
+    fig, ax = plt.subplots(4, 1, figsize=(22, 22))
+    data = parse_grads(args.path).items()
+    parse_and_plot(
+        args,
+        ax[0],
+        data=data,
+        data_type="actor",
+        std_scale=std_scale,
+        y_div=ret_max,
+    )
+    parse_and_plot(
+        args,
+        ax[1],
+        data=data,
+        data_type="critic",
+        std_scale=std_scale,
+        y_div=ret_max,
+    )
+    parse_and_plot(
+        args,
+        ax[2],
+        data=data,
+        data_type="dynamic",
+        std_scale=std_scale,
+        y_div=ret_max,
+    )
+    parse_and_plot(
+        args,
+        ax[3],
+        data=data,
+        data_type="embedding",
+        std_scale=std_scale,
+        y_div=ret_max,
+    )
+
+    ylims = (-0.00001, 0.2)
+    for x in ax.flat:
+        if args.split:
+            x.grid(True, which="both", axis="both")
+            x.set_ylim(ylims)
+        else:
+            x.grid(True, which="both", axis="x")
+            x.grid(True, which="major", axis="y")
+            x.set_xlim(left=0)
+            x.set_ylim(ylims)
+            leg = x.legend(borderpad=0.05, labelspacing=0.2, fontsize=fontsize * 0.75)
+            for leg_line in leg.get_lines():
+                leg_line.set_linewidth(linewidth * 1.25)
+        x.minorticks_on()
+        x.tick_params(axis="x", labelsize=fontsize)
+        x.tick_params(axis="y", labelsize=fontsize)
+        x.xaxis.set_major_formatter(EngFormatter())
+    ax[0].set_ylabel("Average Actor Grad Norm", fontsize=fontsize)
+    ax[1].set_ylabel("Average Critic Grad Norm", fontsize=fontsize)
+    ax[2].set_ylabel("Average Dynamic Grad Norm", fontsize=fontsize)
+    ax[3].set_ylabel("Average Embedding Grad Norm", fontsize=fontsize)
+    ax[-1].set_xlabel("Training Steps", fontsize=fontsize)
+
+    # save the figure to file
+    figure_file = Path(
+        args.path, "images", f"algo_grads{'_split' if args.split else ''}.{file_format}"
+    )
+    fig.tight_layout()
+    fig.savefig(
+        fname=figure_file.as_posix(),
+        format=file_format,
+        bbox_inches="tight",
+        pad_inches=0.0,
+    )
+    logger.info(f"saved to: {figure_file}")
+    if not args.show:
+        plt.close()
+
+
+def plot_times(args):
+    # fig = plt.figure(figsize=(22, 10))
+    fig, ax = plt.subplots()
+    parse_and_plot(
+        args,
+        ax,
+        data=parse_times(args.path).items(),
+        data_type="total_time",
+        std_scale=std_scale,
+        y_div=60 * 60,
+    )
+    if args.split:
+        ax.grid(True, which="both", axis="both")
+    else:
+        ax.grid(True, which="both", axis="x")
+        ax.grid(True, which="major", axis="y")
+        ax.set_ylim(bottom=0)
+        ax.set_xlim(left=0)
+        leg = ax.legend(borderpad=0.05, labelspacing=0.2, fontsize=fontsize * 0.75)
+        for leg_line in leg.get_lines():
+            leg_line.set_linewidth(linewidth * 1.25)
+    ax.minorticks_on()
+    ax.tick_params(axis="x", labelsize=fontsize)
+    ax.tick_params(axis="y", labelsize=fontsize)
+    ax.xaxis.set_major_formatter(EngFormatter())
+    ax.set_ylabel("Total Time [hours]", fontsize=fontsize)
+    ax.set_xlabel("Training Steps", fontsize=fontsize)
+
+    # save the figure to file
+    figure_file = Path(
+        args.path, "images", f"algo_times{'_split' if args.split else ''}.{file_format}"
+    )
+    fig.tight_layout()
+    fig.savefig(
+        fname=figure_file.as_posix(),
+        format=file_format,
+        bbox_inches="tight",
+        pad_inches=0.0,
+    )
+    logger.info(f"saved to: {figure_file}")
+    if not args.show:
+        plt.close()
+
+
+def plot_actions(args):
+    # fig = plt.figure(figsize=(22, 10))
+    fig, ax = plt.subplots()
+    parse_and_plot(
+        args,
+        ax,
+        data=parse_actions(args.path).items(),
+        data_type="mean_action",
+        std_scale=std_scale,
+        y_div=1,
+    )
+    if args.split:
+        ax.grid(True, which="both", axis="both")
+    else:
+        ax.grid(True, which="both", axis="x")
+        ax.grid(True, which="major", axis="y")
+        ax.set_xlim(left=0)
+        leg = ax.legend(borderpad=0.05, labelspacing=0.2, fontsize=fontsize * 0.75)
+        for leg_line in leg.get_lines():
+            leg_line.set_linewidth(linewidth * 1.25)
+    ax.minorticks_on()
+    ax.tick_params(axis="x", labelsize=fontsize)
+    ax.tick_params(axis="y", labelsize=fontsize)
+    ax.xaxis.set_major_formatter(EngFormatter())
+    ax.set_ylabel("Average Action", fontsize=fontsize)
+    ax.set_xlabel("Training Steps", fontsize=fontsize)
+
+    # save the figure to file
+    figure_file = Path(
+        args.path,
+        "images",
+        f"algo_actions{'_split' if args.split else ''}.{file_format}",
+    )
+    fig.tight_layout()
+    fig.savefig(
+        fname=figure_file.as_posix(),
+        format=file_format,
+        bbox_inches="tight",
+        pad_inches=0.0,
+    )
+    logger.info(f"saved to: {figure_file}")
+    if not args.show:
+        plt.close()
+
+
+def plot_lengths(args):
+    # fig = plt.figure(figsize=(22, 10))
+    fig, ax = plt.subplots()
+    parse_and_plot(
+        args,
+        ax,
+        data=parse_lengths(args.path).items(),
+        data_type=args.type,
+        std_scale=std_scale,
+        y_div=1,
+    )
+    if args.split:
+        ax.grid(True, which="both", axis="both")
+    else:
+        ax.grid(True, which="both", axis="x")
+        ax.grid(True, which="major", axis="y")
+        ax.set_xlim(left=0)
+        leg = ax.legend(borderpad=0.05, labelspacing=0.2, fontsize=fontsize * 0.75)
+        for leg_line in leg.get_lines():
+            leg_line.set_linewidth(linewidth * 1.25)
+    ax.minorticks_on()
+    ax.tick_params(axis="x", labelsize=fontsize)
+    ax.tick_params(axis="y", labelsize=fontsize)
+    ax.xaxis.set_major_formatter(EngFormatter())
+    ax.set_ylabel("Average Episode Length", fontsize=fontsize)
+    ax.set_xlabel("Training Steps", fontsize=fontsize)
+
+    # save the figure to file
+    figure_file = Path(
+        args.path,
+        "images",
+        f"algo_lengths{'_split' if args.split else ''}.{file_format}",
+    )
+    fig.tight_layout()
+    fig.savefig(
+        fname=figure_file.as_posix(),
+        format=file_format,
+        bbox_inches="tight",
+        pad_inches=0.0,
+    )
+    logger.info(f"saved to: {figure_file}")
+    if not args.show:
+        plt.close()
+
+
+def plot_goals(args):
+    # fig = plt.figure(figsize=(22, 10))
+    fig, ax = plt.subplots()
+    parse_and_plot(
+        args,
+        ax,
+        data=parse_goals(args.path).items(),
+        data_type=args.type,
+        std_scale=std_scale,
+        y_div=1,
+    )
+    if args.split:
+        ax.grid(True, which="both", axis="both")
+    else:
+        ax.grid(True, which="both", axis="x")
+        ax.grid(True, which="major", axis="y")
+        ax.set_xlim(left=0)
+        ax.set_ylim(bottom=0)
+        leg = ax.legend(borderpad=0.05, labelspacing=0.2, fontsize=fontsize * 0.75)
+        for leg_line in leg.get_lines():
+            leg_line.set_linewidth(linewidth * 1.25)
+    ax.minorticks_on()
+    ax.tick_params(axis="x", labelsize=fontsize)
+    ax.tick_params(axis="y", labelsize=fontsize)
+    ax.xaxis.set_major_formatter(EngFormatter())
+    ax.set_ylabel("Average Successful Goals", fontsize=fontsize)
+    ax.set_xlabel("Training Steps", fontsize=fontsize)
+
+    # save the figure to file
+    figure_file = Path(
+        args.path,
+        "images",
+        f"algo_goals{'_split' if args.split else ''}.{file_format}",
+    )
+    fig.tight_layout()
+    fig.savefig(
+        fname=figure_file.as_posix(),
+        format=file_format,
+        bbox_inches="tight",
+        pad_inches=0.0,
+    )
+    logger.info(f"saved to: {figure_file}")
+    if not args.show:
+        plt.close()
+
+
+def plot_combined(args):
+    # fig = plt.figure(figsize=(22, 10))
+    fig, ax = plt.subplots(
+        2, 2, figsize=[sz * 2 for sz in plt.rcParams["figure.figsize"]]
+    )
+    axes = {"returns": (0, 0), "actions": (0, 1), "lengths": (1, 0), "goals": (1, 1)}
+    parse_and_plot(
+        args,
+        ax[axes["returns"]],
+        data=parse_returns(args.path).items(),
+        data_type=args.type,
+        std_scale=std_scale,
+        y_div=ret_max,
+    )
+    parse_and_plot(
+        args,
+        ax[axes["actions"]],
+        data=parse_actions(args.path).items(),
+        data_type="mean_action",
+        std_scale=std_scale,
+        y_div=1,
+    )
+    parse_and_plot(
+        args,
+        ax[axes["lengths"]],
+        data=parse_lengths(args.path).items(),
+        data_type=args.type,
+        std_scale=std_scale,
+        y_div=1,
+    )
+    parse_and_plot(
+        args,
+        ax[axes["goals"]],
+        data=parse_goals(args.path).items(),
+        data_type=args.type,
+        std_scale=std_scale,
+        y_div=1,
+    )
+    for x in ax.flat:
+        if args.split:
+            x.grid(True, which="both", axis="both")
+        else:
+            x.grid(True, which="both", axis="x")
+            x.grid(True, which="major", axis="y")
+            x.set_xlim(left=0)
+            leg = x.legend(borderpad=0.05, labelspacing=0.2, fontsize=fontsize * 0.75)
+            for leg_line in leg.get_lines():
+                leg_line.set_linewidth(linewidth * 1.25)
+        x.minorticks_on()
+        x.tick_params(axis="x", labelsize=fontsize)
+        x.tick_params(axis="y", labelsize=fontsize)
+        x.xaxis.set_major_formatter(EngFormatter())
+    if not args.split:
+        # ax[axes["returns"]].set_ylim(0, 1)
+        ax[axes["goals"]].set_ylim(bottom=0)
+    ax[axes["returns"]].set_ylabel("Average Return", fontsize=fontsize)
+    ax[axes["actions"]].set_ylabel("Average Action", fontsize=fontsize)
+    ax[axes["lengths"]].set_ylabel("Average Episode Length", fontsize=fontsize)
+    ax[axes["goals"]].set_ylabel("Average Successful Goals", fontsize=fontsize)
+    ax[-1, 0].set_xlabel("Training Steps", fontsize=fontsize)
+    ax[-1, 1].set_xlabel("Training Steps", fontsize=fontsize)
+
+    # save the figure to file
+    figure_file = Path(
+        args.path,
+        "images",
+        f"algo_combined{'_split' if args.split else ''}.{file_format}",
+    )
+    fig.tight_layout()
+    fig.savefig(
+        fname=figure_file.as_posix(),
+        format=file_format,
+        bbox_inches="tight",
+        pad_inches=0.0,
+    )
+    logger.info(f"saved to: {figure_file}")
+    if not args.show:
+        plt.close()
+
+
+if __name__ == "__main__":
+    import argparse
+
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--path", type=str, default="")
+    parser.add_argument("--type", type=str, default="eval")
+    parser.add_argument("--show", action="store_true", default=False)
+    parser.add_argument("--debug", action="store_true", default=False)
+    parser.add_argument("--split", action="store_true", default=False)
+    parser.add_argument("--returns", action="store_true", default=False)
+    parser.add_argument("--grads", action="store_true", default=False)
+    parser.add_argument("--times", action="store_true", default=False)
+    parser.add_argument("--actions", action="store_true", default=False)
+    parser.add_argument("--lengths", action="store_true", default=False)
+    parser.add_argument("--goals", action="store_true", default=False)
+    parser.add_argument("--combined", action="store_true", default=False)
+    args = parser.parse_args()
+
+    algo_names = [
+        "DTDiffPG",
+        "TDIPO",
+        "DDiffPG",
+        "DIPO",
+        "SAC",
+        "TD3",
+        "DiffQ",
+        "ConsistAC",
+        "",
+    ]
+    colors = [
+        ("tab:blue", "tab:orange"),
+        ("tab:green", "tab:red"),
+        ("tab:purple", "tab:purple"),
+        ("tab:brown", "tab:brown"),
+        ("tab:pink", "tab:pink"),
+        ("tab:grey", "tab:grey"),
+        ("tab:olive", "tab:olive"),
+        ("tab:cyan", "tab:cyan"),
+        ("", ""),
+    ]
+    net_name = {"xattn": " (XATTN)", "adaln": " (AdaLN)", "mlp": " (MLP)"}
+
+    ret_max: int = 1
+    std_scale: float = 1.0
+
+    linewidth: float = 2.0
+    alpha: float = 0.2
+    fontsize: int = 15
+    file_format: str = "png"
+
+    if args.returns:
+        plot_returns(args)
+    elif args.grads:
+        plot_grads(args)
+    elif args.times:
+        plot_times(args)
+    elif args.actions:
+        plot_actions(args)
+    elif args.lengths:
+        plot_lengths(args)
+    elif args.goals:
+        plot_goals(args)
+    elif args.combined:
+        plot_combined(args)
+    else:
+        plot_returns(args)
+        plot_grads(args)
+        plot_times(args)
+        plot_actions(args)
+        plot_lengths(args)
+        plot_goals(args)
+        plot_combined(args)
+
+    if args.show:
+        plt.show()
