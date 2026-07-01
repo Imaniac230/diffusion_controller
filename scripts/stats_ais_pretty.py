@@ -417,7 +417,6 @@ def parse_and_plot(args, ax, data, data_type: str, std_scale: float, y_div: int)
 
 
 def plot_returns(args):
-    # fig = plt.figure(figsize=(22, 10))
     fig, ax = plt.subplots()
     parse_and_plot(
         args,
@@ -441,7 +440,7 @@ def plot_returns(args):
     ax.tick_params(axis="x", labelsize=fontsize)
     ax.tick_params(axis="y", labelsize=fontsize)
     ax.xaxis.set_major_formatter(EngFormatter())
-    ax.set_ylabel("Average Return", fontsize=fontsize)
+    ax.set_ylabel("Return", fontsize=fontsize)
     ax.set_xlabel("Training Steps", fontsize=fontsize)
 
     # save the figure to file
@@ -515,10 +514,10 @@ def plot_grads(args):
         x.tick_params(axis="x", labelsize=fontsize)
         x.tick_params(axis="y", labelsize=fontsize)
         x.xaxis.set_major_formatter(EngFormatter())
-    ax[0].set_ylabel("Average Actor Grad Norm", fontsize=fontsize)
-    ax[1].set_ylabel("Average Critic Grad Norm", fontsize=fontsize)
-    ax[2].set_ylabel("Average Dynamic Grad Norm", fontsize=fontsize)
-    ax[3].set_ylabel("Average Embedding Grad Norm", fontsize=fontsize)
+    ax[0].set_ylabel("Actor Grad Norm", fontsize=fontsize)
+    ax[1].set_ylabel("Critic Grad Norm", fontsize=fontsize)
+    ax[2].set_ylabel("Dynamic Grad Norm", fontsize=fontsize)
+    ax[3].set_ylabel("Embedding Grad Norm", fontsize=fontsize)
     ax[-1].set_xlabel("Training Steps", fontsize=fontsize)
 
     # save the figure to file
@@ -538,7 +537,6 @@ def plot_grads(args):
 
 
 def plot_times(args):
-    # fig = plt.figure(figsize=(22, 10))
     fig, ax = plt.subplots()
     parse_and_plot(
         args,
@@ -582,7 +580,6 @@ def plot_times(args):
 
 
 def plot_actions(args):
-    # fig = plt.figure(figsize=(22, 10))
     fig, ax = plt.subplots()
     parse_and_plot(
         args,
@@ -605,7 +602,7 @@ def plot_actions(args):
     ax.tick_params(axis="x", labelsize=fontsize)
     ax.tick_params(axis="y", labelsize=fontsize)
     ax.xaxis.set_major_formatter(EngFormatter())
-    ax.set_ylabel("Average Action", fontsize=fontsize)
+    ax.set_ylabel("Action", fontsize=fontsize)
     ax.set_xlabel("Training Steps", fontsize=fontsize)
 
     # save the figure to file
@@ -627,7 +624,6 @@ def plot_actions(args):
 
 
 def plot_lengths(args):
-    # fig = plt.figure(figsize=(22, 10))
     fig, ax = plt.subplots()
     parse_and_plot(
         args,
@@ -650,7 +646,7 @@ def plot_lengths(args):
     ax.tick_params(axis="x", labelsize=fontsize)
     ax.tick_params(axis="y", labelsize=fontsize)
     ax.xaxis.set_major_formatter(EngFormatter())
-    ax.set_ylabel("Average Episode Length", fontsize=fontsize)
+    ax.set_ylabel("Episode Length", fontsize=fontsize)
     ax.set_xlabel("Training Steps", fontsize=fontsize)
 
     # save the figure to file
@@ -672,7 +668,6 @@ def plot_lengths(args):
 
 
 def plot_goals(args):
-    # fig = plt.figure(figsize=(22, 10))
     fig, ax = plt.subplots()
     parse_and_plot(
         args,
@@ -696,7 +691,7 @@ def plot_goals(args):
     ax.tick_params(axis="x", labelsize=fontsize)
     ax.tick_params(axis="y", labelsize=fontsize)
     ax.xaxis.set_major_formatter(EngFormatter())
-    ax.set_ylabel("Average Successful Goals", fontsize=fontsize)
+    ax.set_ylabel("Successful Goals", fontsize=fontsize)
     ax.set_xlabel("Training Steps", fontsize=fontsize)
 
     # save the figure to file
@@ -718,9 +713,8 @@ def plot_goals(args):
 
 
 def plot_combined(args):
-    # fig = plt.figure(figsize=(22, 10))
     fig, ax = plt.subplots(
-        2, 2, figsize=[sz * 2 for sz in plt.rcParams["figure.figsize"]]
+        2, 2, figsize=[sz * 1.95 for sz in plt.rcParams["figure.figsize"]]
     )
     axes = {"returns": (0, 0), "actions": (0, 1), "lengths": (1, 0), "goals": (1, 1)}
     parse_and_plot(
@@ -772,10 +766,10 @@ def plot_combined(args):
     if not args.split:
         # ax[axes["returns"]].set_ylim(0, 1)
         ax[axes["goals"]].set_ylim(bottom=0)
-    ax[axes["returns"]].set_ylabel("Average Return", fontsize=fontsize)
-    ax[axes["actions"]].set_ylabel("Average Action", fontsize=fontsize)
-    ax[axes["lengths"]].set_ylabel("Average Episode Length", fontsize=fontsize)
-    ax[axes["goals"]].set_ylabel("Average Successful Goals", fontsize=fontsize)
+    ax[axes["returns"]].set_ylabel("Return", fontsize=fontsize)
+    ax[axes["actions"]].set_ylabel("Action", fontsize=fontsize)
+    ax[axes["lengths"]].set_ylabel("Episode Length", fontsize=fontsize)
+    ax[axes["goals"]].set_ylabel("Successful Goals", fontsize=fontsize)
     ax[-1, 0].set_xlabel("Training Steps", fontsize=fontsize)
     ax[-1, 1].set_xlabel("Training Steps", fontsize=fontsize)
 
@@ -813,6 +807,7 @@ if __name__ == "__main__":
     parser.add_argument("--lengths", action="store_true", default=False)
     parser.add_argument("--goals", action="store_true", default=False)
     parser.add_argument("--combined", action="store_true", default=False)
+    parser.add_argument("--all", action="store_true", default=False)
     args = parser.parse_args()
 
     algo_names = [
@@ -826,18 +821,27 @@ if __name__ == "__main__":
         "ConsistAC",
         "",
     ]
+    c = plt.rcParams["axes.prop_cycle"].by_key()["color"]  # theme default
     colors = [
-        ("tab:blue", "tab:orange"),
-        ("tab:green", "tab:red"),
-        ("tab:purple", "tab:purple"),
-        ("tab:brown", "tab:brown"),
-        ("tab:pink", "tab:pink"),
-        ("tab:grey", "tab:grey"),
-        ("tab:olive", "tab:olive"),
-        ("tab:cyan", "tab:cyan"),
+        # ("tab:blue", "tab:orange"),
+        # ("tab:green", "tab:red"),
+        # ("tab:purple", "tab:purple"),
+        # ("tab:brown", "tab:brown"),
+        # ("tab:pink", "tab:pink"),
+        # ("tab:grey", "tab:grey"),
+        # ("tab:olive", "tab:olive"),
+        # ("tab:cyan", "tab:cyan"),
+        (c[0], c[1]),
+        (c[2], c[3]),
+        (c[4], c[4]),
+        (c[5], c[5]),
+        (c[6], c[6]),
+        (c[7], c[7]),
+        (c[8], c[8]),
+        (c[9], c[9]),
         ("", ""),
     ]
-    net_name = {"xattn": " (XATTN)", "adaln": " (AdaLN)", "mlp": " (MLP)"}
+    net_name = {"xattn": " (XATTN)*", "adaln": " (AdaLN)*", "mlp": " (MLP)"}
 
     ret_max: int = 1
     std_scale: float = 1.0
@@ -847,28 +851,29 @@ if __name__ == "__main__":
     fontsize: int = 15
     file_format: str = "png"
 
-    if args.returns:
+    if args.all:
         plot_returns(args)
-    elif args.grads:
         plot_grads(args)
-    elif args.times:
         plot_times(args)
-    elif args.actions:
         plot_actions(args)
-    elif args.lengths:
         plot_lengths(args)
-    elif args.goals:
         plot_goals(args)
-    elif args.combined:
         plot_combined(args)
     else:
-        plot_returns(args)
-        plot_grads(args)
-        plot_times(args)
-        plot_actions(args)
-        plot_lengths(args)
-        plot_goals(args)
-        plot_combined(args)
+        if args.returns:
+            plot_returns(args)
+        if args.grads:
+            plot_grads(args)
+        if args.times:
+            plot_times(args)
+        if args.actions:
+            plot_actions(args)
+        if args.lengths:
+            plot_lengths(args)
+        if args.goals:
+            plot_goals(args)
+        if args.combined:
+            plot_combined(args)
 
     if args.show:
         plt.show()
