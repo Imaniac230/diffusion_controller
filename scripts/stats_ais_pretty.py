@@ -7,15 +7,11 @@ from typing import List, Tuple
 from copy import deepcopy
 import numpy as np
 import seaborn as sns
-import sys
 
-# NOTE: Force using the pip matplotlib version to avoid the stupid conflicts.
-# We cannot simply remove the apt version, since some ROS packages depend on it
-# and we don't want to setup virtualenv just for this crap.
-for mod in list(sys.modules):
-    if mod.startswith("mpl_toolkits"):
-        del sys.modules[mod]
-sys.path.remove("/usr/lib/python3/dist-packages")
+from diffusion_controller import force_pip_installed_matplotlib
+
+force_pip_installed_matplotlib()
+
 import matplotlib.pyplot as plt  # noqa: E402
 from matplotlib.ticker import EngFormatter  # noqa: E402
 from matplotlib.patches import Rectangle  # noqa: E402
@@ -669,6 +665,7 @@ def plot_lengths(args):
 
 def plot_goals(args):
     fig, ax = plt.subplots()
+    ax.set_yscale("log")
     parse_and_plot(
         args,
         ax,
@@ -683,7 +680,6 @@ def plot_goals(args):
         ax.grid(True, which="both", axis="x")
         ax.grid(True, which="major", axis="y")
         ax.set_xlim(left=0)
-        ax.set_ylim(bottom=0)
         leg = ax.legend(borderpad=0.05, labelspacing=0.2, fontsize=fontsize * 0.75)
         for leg_line in leg.get_lines():
             leg_line.set_linewidth(linewidth * 1.25)
@@ -713,10 +709,11 @@ def plot_goals(args):
 
 
 def plot_combined(args):
+    axes = {"returns": (0, 0), "actions": (0, 1), "lengths": (1, 0), "goals": (1, 1)}
     fig, ax = plt.subplots(
         2, 2, figsize=[sz * 1.95 for sz in plt.rcParams["figure.figsize"]]
     )
-    axes = {"returns": (0, 0), "actions": (0, 1), "lengths": (1, 0), "goals": (1, 1)}
+    ax[axes["goals"]].set_yscale("log")
     parse_and_plot(
         args,
         ax[axes["returns"]],
@@ -763,9 +760,8 @@ def plot_combined(args):
         x.tick_params(axis="x", labelsize=fontsize)
         x.tick_params(axis="y", labelsize=fontsize)
         x.xaxis.set_major_formatter(EngFormatter())
-    if not args.split:
-        # ax[axes["returns"]].set_ylim(0, 1)
-        ax[axes["goals"]].set_ylim(bottom=0)
+    # if not args.split:
+    #     ax[axes["returns"]].set_ylim(0, 1)
     ax[axes["returns"]].set_ylabel("Return", fontsize=fontsize)
     ax[axes["actions"]].set_ylabel("Action", fontsize=fontsize)
     ax[axes["lengths"]].set_ylabel("Episode Length", fontsize=fontsize)
@@ -841,7 +837,7 @@ if __name__ == "__main__":
         (c[9], c[9]),
         ("", ""),
     ]
-    net_name = {"xattn": " (XATTN)*", "adaln": " (AdaLN)*", "mlp": " (MLP)"}
+    net_name = {"xattn": " (XATTN)*", "adaln": " (adaLN)*", "mlp": " (MLP)"}
 
     ret_max: int = 1
     std_scale: float = 1.0

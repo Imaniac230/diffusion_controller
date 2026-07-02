@@ -45,7 +45,7 @@ for iter in "${iters[@]}"; do
 
   ret=1
   while [ $ret -ne 0 ]; do
-    python scripts/train.py hydra.run.dir="$path"/"$algo"/"$iterPath"/ algo="$algo"_algo env.use_goal_direction_in_observation="$goalDirection" use_obs_history="$hist" seed=${seeds[iter-1]}
+    python scripts/train.py hydra.run.dir="$path"/"$algo"/"$iterPath"/ algo="$algo"_algo env.use_goal_direction_in_observation="$goalDirection" use_obs_history="$hist" seed=${seeds[iter-1]} algo.update_times=16
     ret=$?
     if [ $ret -ne 0 ]; then
       echo "Failed to run iter $iter (exit code: $ret) ! Retrying in 3 seconds ..."
