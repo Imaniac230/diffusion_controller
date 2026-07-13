@@ -70,16 +70,21 @@ def to_axes(
 def should_ignore(algo_path: str, algo_iter: str) -> bool:
     if ("ignore" in algo_path) or ("ignore" in algo_iter):
         return True
-    if "_goal_" in algo_iter:
+    if "utd8_" in algo_iter:
+        return True
+    if "horizon1_" in algo_iter:
+        return True
+    if "horizon8_" in algo_iter:
         return True
     return False
 
 
 def parse_returns(path: str):
     returns = dict()
-    for algo_path in os.listdir(path):
-        if algo_path == "images":
-            continue
+    paths = os.listdir(path)
+    paths.remove("images")
+    paths.sort(key=lambda n: np.char.lower(algo_names).tolist().index(n), reverse=True)
+    for algo_path in paths:
         returns[algo_path] = {"eval": [], "train": [], "cfg": []}
         for algo_iter in os.listdir(Path(path, algo_path)):
             if should_ignore(algo_path, algo_iter):
@@ -109,9 +114,10 @@ def parse_returns(path: str):
 
 def parse_grads(path: str):
     grads = dict()
-    for algo_path in os.listdir(path):
-        if algo_path == "images":
-            continue
+    paths = os.listdir(path)
+    paths.remove("images")
+    paths.sort(key=lambda n: np.char.lower(algo_names).tolist().index(n), reverse=True)
+    for algo_path in paths:
         grads[algo_path] = {
             "actor": [],
             "critic": [],
@@ -164,9 +170,10 @@ def parse_grads(path: str):
 
 def parse_times(path: str):
     times = dict()
-    for algo_path in os.listdir(path):
-        if algo_path == "images":
-            continue
+    paths = os.listdir(path)
+    paths.remove("images")
+    paths.sort(key=lambda n: np.char.lower(algo_names).tolist().index(n), reverse=True)
+    for algo_path in paths:
         times[algo_path] = {"total_time": [], "cfg": []}
         for algo_iter in os.listdir(Path(path, algo_path)):
             if should_ignore(algo_path, algo_iter):
@@ -193,9 +200,10 @@ def parse_times(path: str):
 
 def parse_actions(path: str):
     actions = dict()
-    for algo_path in os.listdir(path):
-        if algo_path == "images":
-            continue
+    paths = os.listdir(path)
+    paths.remove("images")
+    paths.sort(key=lambda n: np.char.lower(algo_names).tolist().index(n), reverse=True)
+    for algo_path in paths:
         actions[algo_path] = {"mean_action": [], "cfg": []}
         for algo_iter in os.listdir(Path(path, algo_path)):
             if should_ignore(algo_path, algo_iter):
@@ -224,9 +232,10 @@ def parse_actions(path: str):
 
 def parse_lengths(path: str):
     lengths = dict()
-    for algo_path in os.listdir(path):
-        if algo_path == "images":
-            continue
+    paths = os.listdir(path)
+    paths.remove("images")
+    paths.sort(key=lambda n: np.char.lower(algo_names).tolist().index(n), reverse=True)
+    for algo_path in paths:
         lengths[algo_path] = {"eval": [], "train": [], "cfg": []}
         for algo_iter in os.listdir(Path(path, algo_path)):
             if should_ignore(algo_path, algo_iter):
@@ -260,9 +269,10 @@ def parse_lengths(path: str):
 
 def parse_goals(path: str):
     goals = dict()
-    for algo_path in os.listdir(path):
-        if algo_path == "images":
-            continue
+    paths = os.listdir(path)
+    paths.remove("images")
+    paths.sort(key=lambda n: np.char.lower(algo_names).tolist().index(n), reverse=True)
+    for algo_path in paths:
         goals[algo_path] = {"eval": [], "train": [], "cfg": []}
         for algo_iter in os.listdir(Path(path, algo_path)):
             if should_ignore(algo_path, algo_iter):
@@ -294,19 +304,21 @@ def parse_goals(path: str):
     return goals
 
 
-def plot(ax, x, y, y_mean, y_std, color: str, label: str, split: bool):
+def plot(
+    ax, x, y, y_mean, y_std, color: str, label: str, split: bool, linestyle: str = "-"
+):
     if split:
         for i, _ in enumerate(y):
             ax.plot(
                 x[i],
                 y[i],
                 label=label,
-                linestyle="-",
+                linestyle=linestyle,
                 color=color,
             )
     else:
         if (len(x) != 0) and (len(y_mean) != 0) and (len(y_std) != 0):
-            ax.plot(x, y_mean, label=label, linestyle="-", color=color)
+            ax.plot(x, y_mean, label=label, linestyle=linestyle, color=color)
             ax.fill_between(x, y_mean - y_std, y_mean + y_std, color=color, alpha=alpha)
 
 
@@ -315,37 +327,66 @@ def parse_and_plot(args, ax, data, data_type: str, std_scale: float, y_div: int)
     num_envs: int = 0
     num_seeds: int = 0
     for _algo_path, d in data:
-        x_xattn, x_adaln, x_mlp = [], [], []
-        y_xattn, y_adaln, y_mlp = [], [], []
-        y_xattn_mean, y_adaln_mean, y_mlp_mean = [], [], []
-        y_xattn_std, y_adaln_std, y_mlp_std = [], [], []
+        x_xattn, x_adaln, x_mlp, x_ltt = [], [], [], []
+        y_xattn, y_adaln, y_mlp, y_ltt = [], [], [], []
+        y_xattn_mean, y_adaln_mean, y_mlp_mean, y_ltt_mean = [], [], [], []
+        y_xattn_std, y_adaln_std, y_mlp_std, y_ltt_std = [], [], [], []
+        ### alternative secondary plot data
+        xx, xa, xm, xl, yx, ya, ym, yl = [], [], [], [], [], [], [], []
+        yx_mean, ya_mean, ym_mean, yl_mean = [], [], [], []
+        yx_std, ya_std, ym_std, yl_std = [], [], [], []
+        ###
         algo_name: str = ""
         for idx, cfg in enumerate(d["cfg"]):
             algo_name = cfg.algo.name
             num_envs = cfg.eval_num_envs if data_type == "eval" else cfg.num_envs
-            x, y = d[data_type][idx]
-            if cfg.algo.name in algo_names[2:]:
-                x_mlp.append(np.array(x))
-                y_mlp.append(np.array(y))
-            elif cfg.algo.adaptive_layer_norm:
-                x_adaln.append(np.array(x))
-                y_adaln.append(np.array(y))
-            else:
-                x_xattn.append(np.array(x))
-                y_xattn.append(np.array(y))
+            is_primary = cfg.env.use_goal_direction_in_observation
+            if len(d[data_type][idx]) != 0:
+                x, y = d[data_type][idx]
+                if cfg.algo.name in algo_names[2:]:
+                    if cfg.use_obs_history:
+                        if is_primary:
+                            x_ltt.append(np.array(x))
+                            y_ltt.append(np.array(y))
+                        else:
+                            xl.append(np.array(x))
+                            yl.append(np.array(y))
+                    else:
+                        if is_primary:
+                            x_mlp.append(np.array(x))
+                            y_mlp.append(np.array(y))
+                        else:
+                            xm.append(np.array(x))
+                            ym.append(np.array(y))
+                elif cfg.algo.adaptive_layer_norm:
+                    if is_primary:
+                        x_adaln.append(np.array(x))
+                        y_adaln.append(np.array(y))
+                    else:
+                        xa.append(np.array(x))
+                        ya.append(np.array(y))
+                else:
+                    if is_primary:
+                        x_xattn.append(np.array(x))
+                        y_xattn.append(np.array(y))
+                    else:
+                        xx.append(np.array(x))
+                        yx.append(np.array(y))
 
         if algo_name in algo_names[2:]:
-            if (num_seeds != 0) and (num_seeds != len(y_mlp)):
+            if ((num_seeds != 0) and (num_seeds != len(y_ltt))) or (
+                len(y_mlp) != len(y_ltt)
+            ):
                 logger.warning(
-                    f"Unequal number of seeds (last: {num_seeds}, mlp: {len(y_mlp)}) !"
+                    f"{algo_name}: Unequal number of seeds (last: {num_seeds}, mlp: {len(y_mlp)}, ltt: {len(y_ltt)}) !"
                 )
-            num_seeds = len(y_mlp)
+            num_seeds = len(y_ltt)
         else:
             if ((num_seeds != 0) and (num_seeds != len(y_xattn))) or (
                 len(y_xattn) != len(y_adaln)
             ):
                 logger.warning(
-                    f"Unequal number of seeds (last: {num_seeds}, xattn: {len(y_xattn)}, adaln: {len(y_adaln)}) !"
+                    f"{algo_name}: Unequal number of seeds (last: {num_seeds}, xattn: {len(y_xattn)}, adaln: {len(y_adaln)}) !"
                 )
             num_seeds = len(y_xattn)
 
@@ -359,6 +400,15 @@ def parse_and_plot(args, ax, data, data_type: str, std_scale: float, y_div: int)
             x_mlp, (y_mlp_mean, y_mlp_std) = to_axes(
                 x_mlp, y_mlp, std_scale=std_scale, y_div=y_div
             )
+            x_ltt, (y_ltt_mean, y_ltt_std) = to_axes(
+                x_ltt, y_ltt, std_scale=std_scale, y_div=y_div
+            )
+            ### alternative secondary plot data
+            xx, (yx_mean, yx_std) = to_axes(xx, yx, std_scale=std_scale, y_div=y_div)
+            xa, (ya_mean, ya_std) = to_axes(xa, ya, std_scale=std_scale, y_div=y_div)
+            xm, (ym_mean, ym_std) = to_axes(xm, ym, std_scale=std_scale, y_div=y_div)
+            xl, (yl_mean, yl_std) = to_axes(xl, yl, std_scale=std_scale, y_div=y_div)
+            ###
 
             if args.debug:
                 print(f"\t{algo_name}")
@@ -371,8 +421,31 @@ def parse_and_plot(args, ax, data, data_type: str, std_scale: float, y_div: int)
                 print(
                     f"{data_type} -> x_mlp:   {x_mlp.shape}, y_mlp:   {y_mlp_mean.shape}, seeds: {len(y_mlp)}"
                 )
+                print(
+                    f"{data_type} -> x_ltt:   {x_ltt.shape}, y_ltt:   {y_ltt_mean.shape}, seeds: {len(y_ltt)}"
+                )
 
         color = colors[algo_names.index(algo_name)]
+        plot(
+            ax=ax,
+            x=x_ltt,
+            y=y_ltt,
+            y_mean=y_ltt_mean,
+            y_std=y_ltt_std,
+            color=color[0],
+            label=algo_name + net_name["ltt"],
+            split=args.split,
+        )
+        plot(
+            ax=ax,
+            x=x_mlp,
+            y=y_mlp,
+            y_mean=y_mlp_mean,
+            y_std=y_mlp_std,
+            color=color[1],
+            label=algo_name + net_name["mlp"],
+            split=args.split,
+        )
         plot(
             ax=ax,
             x=x_xattn,
@@ -393,16 +466,52 @@ def parse_and_plot(args, ax, data, data_type: str, std_scale: float, y_div: int)
             label=algo_name + net_name["adaln"],
             split=args.split,
         )
+        ### alternative secondary plot data
         plot(
             ax=ax,
-            x=x_mlp,
-            y=y_mlp,
-            y_mean=y_mlp_mean,
-            y_std=y_mlp_std,
+            x=xl,
+            y=yl,
+            y_mean=yl_mean,
+            y_std=yl_std,
             color=color[0],
+            label=algo_name + net_name["ltt"],
+            split=args.split,
+            linestyle="--",
+        )
+        plot(
+            ax=ax,
+            x=xm,
+            y=ym,
+            y_mean=ym_mean,
+            y_std=ym_std,
+            color=color[1],
             label=algo_name + net_name["mlp"],
             split=args.split,
+            linestyle="--",
         )
+        plot(
+            ax=ax,
+            x=xx,
+            y=yx,
+            y_mean=yx_mean,
+            y_std=yx_std,
+            color=color[0],
+            label=algo_name + net_name["xattn"],
+            split=args.split,
+            linestyle="--",
+        )
+        plot(
+            ax=ax,
+            x=xa,
+            y=ya,
+            y_mean=ya_mean,
+            y_std=ya_std,
+            color=color[1],
+            label=algo_name + net_name["adaln"],
+            split=args.split,
+            linestyle="--",
+        )
+        ###
 
     ax.set_title(
         rf"{'Evaluation' if data_type == 'eval' else 'Training'}"
@@ -429,7 +538,15 @@ def plot_returns(args):
         ax.grid(True, which="major", axis="y")
         ax.set_xlim(left=0)
         # ax.set_ylim(0, 1)
-        leg = ax.legend(borderpad=0.05, labelspacing=0.2, fontsize=fontsize * 0.75)
+        leg = ax.legend(
+            borderpad=0.05,
+            labelspacing=0.2,
+            fontsize=fontsize * 0.75,
+            columnspacing=0.2,
+            handletextpad=0.2,
+            loc="lower right",
+            ncol=2,
+        )
         for leg_line in leg.get_lines():
             leg_line.set_linewidth(linewidth * 1.25)
     ax.minorticks_on()
@@ -503,7 +620,14 @@ def plot_grads(args):
             x.grid(True, which="major", axis="y")
             x.set_xlim(left=0)
             x.set_ylim(ylims)
-            leg = x.legend(borderpad=0.05, labelspacing=0.2, fontsize=fontsize * 0.75)
+            leg = x.legend(
+                borderpad=0.05,
+                labelspacing=0.2,
+                fontsize=fontsize * 0.75,
+                columnspacing=0.2,
+                handletextpad=0.2,
+                ncol=2,
+            )
             for leg_line in leg.get_lines():
                 leg_line.set_linewidth(linewidth * 1.25)
         x.minorticks_on()
@@ -549,7 +673,14 @@ def plot_times(args):
         ax.grid(True, which="major", axis="y")
         ax.set_ylim(bottom=0)
         ax.set_xlim(left=0)
-        leg = ax.legend(borderpad=0.05, labelspacing=0.2, fontsize=fontsize * 0.75)
+        leg = ax.legend(
+            borderpad=0.05,
+            labelspacing=0.2,
+            fontsize=fontsize * 0.75,
+            columnspacing=0.2,
+            handletextpad=0.2,
+            loc="upper left",
+        )
         for leg_line in leg.get_lines():
             leg_line.set_linewidth(linewidth * 1.25)
     ax.minorticks_on()
@@ -591,7 +722,14 @@ def plot_actions(args):
         ax.grid(True, which="both", axis="x")
         ax.grid(True, which="major", axis="y")
         ax.set_xlim(left=0)
-        leg = ax.legend(borderpad=0.05, labelspacing=0.2, fontsize=fontsize * 0.75)
+        leg = ax.legend(
+            borderpad=0.05,
+            labelspacing=0.2,
+            fontsize=fontsize * 0.75,
+            columnspacing=0.2,
+            handletextpad=0.2,
+            ncol=2,
+        )
         for leg_line in leg.get_lines():
             leg_line.set_linewidth(linewidth * 1.25)
     ax.minorticks_on()
@@ -635,7 +773,14 @@ def plot_lengths(args):
         ax.grid(True, which="both", axis="x")
         ax.grid(True, which="major", axis="y")
         ax.set_xlim(left=0)
-        leg = ax.legend(borderpad=0.05, labelspacing=0.2, fontsize=fontsize * 0.75)
+        leg = ax.legend(
+            borderpad=0.05,
+            labelspacing=0.2,
+            fontsize=fontsize * 0.75,
+            columnspacing=0.2,
+            handletextpad=0.2,
+            ncol=2,
+        )
         for leg_line in leg.get_lines():
             leg_line.set_linewidth(linewidth * 1.25)
     ax.minorticks_on()
@@ -680,7 +825,14 @@ def plot_goals(args):
         ax.grid(True, which="both", axis="x")
         ax.grid(True, which="major", axis="y")
         ax.set_xlim(left=0)
-        leg = ax.legend(borderpad=0.05, labelspacing=0.2, fontsize=fontsize * 0.75)
+        leg = ax.legend(
+            borderpad=0.05,
+            labelspacing=0.2,
+            fontsize=fontsize * 0.75,
+            columnspacing=0.2,
+            handletextpad=0.2,
+            ncol=2,
+        )
         for leg_line in leg.get_lines():
             leg_line.set_linewidth(linewidth * 1.25)
     ax.minorticks_on()
@@ -753,14 +905,24 @@ def plot_combined(args):
             x.grid(True, which="both", axis="x")
             x.grid(True, which="major", axis="y")
             x.set_xlim(left=0)
-            leg = x.legend(borderpad=0.05, labelspacing=0.2, fontsize=fontsize * 0.75)
-            for leg_line in leg.get_lines():
-                leg_line.set_linewidth(linewidth * 1.25)
         x.minorticks_on()
         x.tick_params(axis="x", labelsize=fontsize)
         x.tick_params(axis="y", labelsize=fontsize)
         x.xaxis.set_major_formatter(EngFormatter())
-    # if not args.split:
+    if not args.split:
+        leg = ax[axes["returns"]].legend(
+            borderpad=0.05,
+            labelspacing=0.2,
+            fontsize=fontsize * 0.75,
+            columnspacing=0.2,
+            handletextpad=0.2,
+            loc="lower right",
+            ncol=2,
+            # bbox_to_anchor=(0.5, 0.5),
+            # bbox_transform=fig.transFigure,
+        )
+        for leg_line in leg.get_lines():
+            leg_line.set_linewidth(linewidth * 1.25)
     #     ax[axes["returns"]].set_ylim(0, 1)
     ax[axes["returns"]].set_ylabel("Return", fontsize=fontsize)
     ax[axes["actions"]].set_ylabel("Action", fontsize=fontsize)
@@ -818,26 +980,25 @@ if __name__ == "__main__":
         "",
     ]
     c = plt.rcParams["axes.prop_cycle"].by_key()["color"]  # theme default
+    c1 = sns.color_palette("deep")
+    c2 = sns.color_palette("pastel")
     colors = [
-        # ("tab:blue", "tab:orange"),
-        # ("tab:green", "tab:red"),
-        # ("tab:purple", "tab:purple"),
-        # ("tab:brown", "tab:brown"),
-        # ("tab:pink", "tab:pink"),
-        # ("tab:grey", "tab:grey"),
-        # ("tab:olive", "tab:olive"),
-        # ("tab:cyan", "tab:cyan"),
-        (c[0], c[1]),
-        (c[2], c[3]),
-        (c[4], c[4]),
-        (c[5], c[5]),
-        (c[6], c[6]),
-        (c[7], c[7]),
-        (c[8], c[8]),
-        (c[9], c[9]),
+        (c1[0], c2[0]),
+        (c1[1], c2[1]),
+        (c1[2], c2[2]),
+        (c1[3], c2[3]),
+        (c1[4], c2[4]),
+        (c1[5], c2[5]),
+        (c1[6], c2[6]),
+        (c1[7], c2[7]),
         ("", ""),
     ]
-    net_name = {"xattn": " (XATTN)*", "adaln": " (adaLN)*", "mlp": " (MLP)"}
+    net_name = {
+        "xattn": " (X-ATTN)*",
+        "adaln": " (adaLN)*",
+        "mlp": " (MLP)",
+        "ltt": " (LTT+MLP)",
+    }
 
     ret_max: int = 1
     std_scale: float = 1.0
