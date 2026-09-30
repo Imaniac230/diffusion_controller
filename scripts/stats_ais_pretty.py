@@ -1,9 +1,10 @@
 import json
 import os
+import humanize
 from loguru import logger
 from omegaconf import OmegaConf
 from pathlib import Path
-from typing import List, Tuple
+from typing import List, Tuple, Optional
 from copy import deepcopy
 import numpy as np
 import seaborn as sns
@@ -19,6 +20,27 @@ from mpl_toolkits.axes_grid1.inset_locator import inset_axes  # noqa: E402
 
 
 sns.set_theme()
+
+
+def ema(data: np.ndarray, beta: float) -> np.ndarray:
+    # from scipy.signal import lfilter
+
+    # # shifted initial data points
+    # return lfilter([1 - beta], [1, -beta], data, axis=-1, zi=data[:, [0]])[0]
+    for t in range(1, data.shape[1]):
+        data[:, t] = (1 - beta) * data[:, t] + beta * data[:, t - 1]
+    return data
+
+
+def sma(data: np.ndarray, window: int) -> np.ndarray:
+    # from scipy.ndimage import uniform_filter1d
+
+    # # shifted initial data points
+    # return uniform_filter1d(data, size=window, axis=-1, mode="nearest", origin=1)
+    cumsum = np.cumsum(np.insert(data, 0, 0, axis=-1), axis=-1)
+    sma_valid = (cumsum[:, window:] - cumsum[:, :-window]) / window
+    padding = np.repeat(sma_valid[:, 0][:, np.newaxis], window - 1, axis=-1)
+    return np.concatenate((padding, sma_valid), axis=-1)
 
 
 def fill_length(data: List[np.ndarray]) -> List[np.ndarray]:
@@ -42,6 +64,8 @@ def to_axes(
     step_scale: float = 1,
     std_scale: float = 1,
     y_div: int = 1,
+    ema_beta: Optional[float] = None,
+    sma_window: Optional[int] = None,
 ) -> Tuple[np.ndarray, Tuple[np.ndarray, np.ndarray]]:
     if x:
         x = fill_length(x)
@@ -54,6 +78,11 @@ def to_axes(
     if y:
         y = fill_length(y)
         y = np.stack(y)
+        if ema_beta is not None:
+            y = ema(y, ema_beta)
+        elif sma_window is not None:
+            step = np.average(x[1:] - x[:-1])
+            y = sma(y, round(max(sma_window, step) / step))
         y_mean = y.mean(axis=0)
         y_std = y.std(axis=0)
         y_mean = y_mean[0 : int(round(step_scale * len(y_mean)))]
@@ -70,11 +99,13 @@ def to_axes(
 def should_ignore(algo_path: str, algo_iter: str) -> bool:
     if ("ignore" in algo_path) or ("ignore" in algo_iter):
         return True
-    if "utd8_" in algo_iter:
+    if "utd8" in algo_iter:
         return True
-    if "horizon1_" in algo_iter:
+    if "targethor" in algo_iter:
         return True
-    if "horizon8_" in algo_iter:
+    if "onlyfuture" in algo_iter:
+        return True
+    if "distqminfix" in algo_iter:
         return True
     return False
 
@@ -305,7 +336,16 @@ def parse_goals(path: str):
 
 
 def plot(
-    ax, x, y, y_mean, y_std, color: str, label: str, split: bool, linestyle: str = "-"
+    ax,
+    x,
+    y,
+    y_mean,
+    y_std,
+    color: str,
+    label: str,
+    linewidth: float,
+    split: bool,
+    linestyle: str = "-",
 ):
     if split:
         for i, _ in enumerate(y):
@@ -315,14 +355,34 @@ def plot(
                 label=label,
                 linestyle=linestyle,
                 color=color,
+                linewidth=linewidth,
             )
     else:
         if (len(x) != 0) and (len(y_mean) != 0) and (len(y_std) != 0):
-            ax.plot(x, y_mean, label=label, linestyle=linestyle, color=color)
+            ax.plot(
+                x,
+                y_mean,
+                label=label,
+                linestyle=linestyle,
+                color=color,
+                linewidth=linewidth,
+            )
             ax.fill_between(x, y_mean - y_std, y_mean + y_std, color=color, alpha=alpha)
 
 
-def parse_and_plot(args, ax, data, data_type: str, std_scale: float, y_div: int):
+def parse_and_plot(
+    args,
+    ax,
+    data,
+    data_type: str,
+    std_scale: float,
+    y_div: int,
+    title_fontsize: float,
+    linewidth: float,
+    ema_beta: Optional[float],
+    sma_window: Optional[int],
+    full_title: bool = True,
+) -> int:
     Path(args.path, "images").mkdir(parents=True, exist_ok=True)
     num_envs: int = 0
     num_seeds: int = 0
@@ -392,22 +452,70 @@ def parse_and_plot(args, ax, data, data_type: str, std_scale: float, y_div: int)
 
         if not args.split:
             x_xattn, (y_xattn_mean, y_xattn_std) = to_axes(
-                x_xattn, y_xattn, std_scale=std_scale, y_div=y_div
+                x_xattn,
+                y_xattn,
+                std_scale=std_scale,
+                y_div=y_div,
+                ema_beta=ema_beta,
+                sma_window=sma_window,
             )
             x_adaln, (y_adaln_mean, y_adaln_std) = to_axes(
-                x_adaln, y_adaln, std_scale=std_scale, y_div=y_div
+                x_adaln,
+                y_adaln,
+                std_scale=std_scale,
+                y_div=y_div,
+                ema_beta=ema_beta,
+                sma_window=sma_window,
             )
             x_mlp, (y_mlp_mean, y_mlp_std) = to_axes(
-                x_mlp, y_mlp, std_scale=std_scale, y_div=y_div
+                x_mlp,
+                y_mlp,
+                std_scale=std_scale,
+                y_div=y_div,
+                ema_beta=ema_beta,
+                sma_window=sma_window,
             )
             x_ltt, (y_ltt_mean, y_ltt_std) = to_axes(
-                x_ltt, y_ltt, std_scale=std_scale, y_div=y_div
+                x_ltt,
+                y_ltt,
+                std_scale=std_scale,
+                y_div=y_div,
+                ema_beta=ema_beta,
+                sma_window=sma_window,
             )
             ### alternative secondary plot data
-            xx, (yx_mean, yx_std) = to_axes(xx, yx, std_scale=std_scale, y_div=y_div)
-            xa, (ya_mean, ya_std) = to_axes(xa, ya, std_scale=std_scale, y_div=y_div)
-            xm, (ym_mean, ym_std) = to_axes(xm, ym, std_scale=std_scale, y_div=y_div)
-            xl, (yl_mean, yl_std) = to_axes(xl, yl, std_scale=std_scale, y_div=y_div)
+            xx, (yx_mean, yx_std) = to_axes(
+                xx,
+                yx,
+                std_scale=std_scale,
+                y_div=y_div,
+                ema_beta=ema_beta,
+                sma_window=sma_window,
+            )
+            xa, (ya_mean, ya_std) = to_axes(
+                xa,
+                ya,
+                std_scale=std_scale,
+                y_div=y_div,
+                ema_beta=ema_beta,
+                sma_window=sma_window,
+            )
+            xm, (ym_mean, ym_std) = to_axes(
+                xm,
+                ym,
+                std_scale=std_scale,
+                y_div=y_div,
+                ema_beta=ema_beta,
+                sma_window=sma_window,
+            )
+            xl, (yl_mean, yl_std) = to_axes(
+                xl,
+                yl,
+                std_scale=std_scale,
+                y_div=y_div,
+                ema_beta=ema_beta,
+                sma_window=sma_window,
+            )
             ###
 
             if args.debug:
@@ -434,6 +542,7 @@ def parse_and_plot(args, ax, data, data_type: str, std_scale: float, y_div: int)
             y_std=y_ltt_std,
             color=color[0],
             label=algo_name + net_name["ltt"],
+            linewidth=linewidth,
             split=args.split,
         )
         plot(
@@ -444,6 +553,7 @@ def parse_and_plot(args, ax, data, data_type: str, std_scale: float, y_div: int)
             y_std=y_mlp_std,
             color=color[1],
             label=algo_name + net_name["mlp"],
+            linewidth=linewidth,
             split=args.split,
         )
         plot(
@@ -454,6 +564,7 @@ def parse_and_plot(args, ax, data, data_type: str, std_scale: float, y_div: int)
             y_std=y_xattn_std,
             color=color[0],
             label=algo_name + net_name["xattn"],
+            linewidth=linewidth,
             split=args.split,
         )
         plot(
@@ -464,6 +575,7 @@ def parse_and_plot(args, ax, data, data_type: str, std_scale: float, y_div: int)
             y_std=y_adaln_std,
             color=color[1],
             label=algo_name + net_name["adaln"],
+            linewidth=linewidth,
             split=args.split,
         )
         ### alternative secondary plot data
@@ -475,6 +587,7 @@ def parse_and_plot(args, ax, data, data_type: str, std_scale: float, y_div: int)
             y_std=yl_std,
             color=color[0],
             label=algo_name + net_name["ltt"],
+            linewidth=linewidth,
             split=args.split,
             linestyle="--",
         )
@@ -486,6 +599,7 @@ def parse_and_plot(args, ax, data, data_type: str, std_scale: float, y_div: int)
             y_std=ym_std,
             color=color[1],
             label=algo_name + net_name["mlp"],
+            linewidth=linewidth,
             split=args.split,
             linestyle="--",
         )
@@ -497,6 +611,7 @@ def parse_and_plot(args, ax, data, data_type: str, std_scale: float, y_div: int)
             y_std=yx_std,
             color=color[0],
             label=algo_name + net_name["xattn"],
+            linewidth=linewidth,
             split=args.split,
             linestyle="--",
         )
@@ -508,17 +623,28 @@ def parse_and_plot(args, ax, data, data_type: str, std_scale: float, y_div: int)
             y_std=ya_std,
             color=color[1],
             label=algo_name + net_name["adaln"],
+            linewidth=linewidth,
             split=args.split,
             linestyle="--",
         )
         ###
 
+    meta_str: str = ""
+    if full_title:
+        filter_str: str = ""
+        if ema_beta is not None:
+            filter_str = rf"EMA $\beta={ema_beta}$, "
+        elif sma_window is not None:
+            filter_str = rf"SMA window: {humanize.metric(sma_window)}, "
+        meta_str = rf"{filter_str}$\mu\pm{std_scale}\sigma$, seeds: {num_seeds}" + "\n"
     ax.set_title(
-        rf"{'Evaluation' if data_type == 'eval' else 'Training'}"
-        "\n"
-        rf"$\mu\pm{std_scale}\sigma$, seeds: {num_seeds}, batch environments: {num_envs}",
-        fontsize=fontsize,
+        f"{'Evaluation' if data_type == 'eval' else 'Training'}" + "\n"
+        f"{meta_str}"
+        f"batch environments: {num_envs}",
+        fontsize=title_fontsize,
     )
+
+    return num_seeds
 
 
 def plot_returns(args):
@@ -530,6 +656,10 @@ def plot_returns(args):
         data_type=args.type,
         std_scale=std_scale,
         y_div=ret_max,
+        title_fontsize=fontsize,
+        linewidth=linewidth,
+        ema_beta=ema_beta,
+        sma_window=sma_window,
     )
     if args.split:
         ax.grid(True, which="both", axis="both")
@@ -584,6 +714,10 @@ def plot_grads(args):
         data_type="actor",
         std_scale=std_scale,
         y_div=ret_max,
+        title_fontsize=fontsize,
+        linewidth=linewidth,
+        ema_beta=None,
+        sma_window=None,
     )
     parse_and_plot(
         args,
@@ -592,6 +726,10 @@ def plot_grads(args):
         data_type="critic",
         std_scale=std_scale,
         y_div=ret_max,
+        title_fontsize=fontsize,
+        linewidth=linewidth,
+        ema_beta=None,
+        sma_window=None,
     )
     parse_and_plot(
         args,
@@ -600,6 +738,10 @@ def plot_grads(args):
         data_type="dynamic",
         std_scale=std_scale,
         y_div=ret_max,
+        title_fontsize=fontsize,
+        linewidth=linewidth,
+        ema_beta=None,
+        sma_window=None,
     )
     parse_and_plot(
         args,
@@ -608,6 +750,10 @@ def plot_grads(args):
         data_type="embedding",
         std_scale=std_scale,
         y_div=ret_max,
+        title_fontsize=fontsize,
+        linewidth=linewidth,
+        ema_beta=None,
+        sma_window=None,
     )
 
     ylims = (-0.00001, 0.2)
@@ -657,6 +803,8 @@ def plot_grads(args):
 
 
 def plot_times(args):
+    fontsize_scale: float = 1.3
+    linewidth_scale: float = 1.3
     fig, ax = plt.subplots()
     parse_and_plot(
         args,
@@ -665,6 +813,10 @@ def plot_times(args):
         data_type="total_time",
         std_scale=std_scale,
         y_div=60 * 60,
+        title_fontsize=fontsize * fontsize_scale,
+        linewidth=linewidth * linewidth_scale,
+        ema_beta=None,
+        sma_window=None,
     )
     if args.split:
         ax.grid(True, which="both", axis="both")
@@ -676,19 +828,19 @@ def plot_times(args):
         leg = ax.legend(
             borderpad=0.05,
             labelspacing=0.2,
-            fontsize=fontsize * 0.75,
+            fontsize=fontsize * fontsize_scale * 0.75,
             columnspacing=0.2,
             handletextpad=0.2,
             loc="upper left",
         )
         for leg_line in leg.get_lines():
-            leg_line.set_linewidth(linewidth * 1.25)
+            leg_line.set_linewidth(linewidth * linewidth_scale * 1.25)
     ax.minorticks_on()
-    ax.tick_params(axis="x", labelsize=fontsize)
-    ax.tick_params(axis="y", labelsize=fontsize)
+    ax.tick_params(axis="x", labelsize=fontsize * fontsize_scale)
+    ax.tick_params(axis="y", labelsize=fontsize * fontsize_scale)
     ax.xaxis.set_major_formatter(EngFormatter())
-    ax.set_ylabel("Total Time [hours]", fontsize=fontsize)
-    ax.set_xlabel("Training Steps", fontsize=fontsize)
+    ax.set_ylabel("Total Time [hours]", fontsize=fontsize * fontsize_scale)
+    ax.set_xlabel("Training Steps", fontsize=fontsize * fontsize_scale)
 
     # save the figure to file
     figure_file = Path(
@@ -715,6 +867,10 @@ def plot_actions(args):
         data_type="mean_action",
         std_scale=std_scale,
         y_div=1,
+        title_fontsize=fontsize,
+        linewidth=linewidth,
+        ema_beta=ema_beta,
+        sma_window=sma_window,
     )
     if args.split:
         ax.grid(True, which="both", axis="both")
@@ -766,6 +922,10 @@ def plot_lengths(args):
         data_type=args.type,
         std_scale=std_scale,
         y_div=1,
+        title_fontsize=fontsize,
+        linewidth=linewidth,
+        ema_beta=ema_beta,
+        sma_window=sma_window,
     )
     if args.split:
         ax.grid(True, which="both", axis="both")
@@ -818,6 +978,10 @@ def plot_goals(args):
         data_type=args.type,
         std_scale=std_scale,
         y_div=1,
+        title_fontsize=fontsize,
+        linewidth=linewidth,
+        ema_beta=ema_beta,
+        sma_window=sma_window,
     )
     if args.split:
         ax.grid(True, which="both", axis="both")
@@ -860,19 +1024,27 @@ def plot_goals(args):
         plt.close()
 
 
-def plot_combined(args):
+def plot_combined4(args):
     axes = {"returns": (0, 0), "actions": (0, 1), "lengths": (1, 0), "goals": (1, 1)}
+    fontsize_scale: float = 1.8  # 1.4, 1.8
+    linewidth_scale: float = 1.9  # 1.5, 1.9
+    # 2.0, 2.5
     fig, ax = plt.subplots(
-        2, 2, figsize=[sz * 1.95 for sz in plt.rcParams["figure.figsize"]]
+        2, 2, figsize=[sz * 2.5 for sz in plt.rcParams["figure.figsize"]]
     )
     ax[axes["goals"]].set_yscale("log")
-    parse_and_plot(
+    num_seeds: int = parse_and_plot(
         args,
         ax[axes["returns"]],
         data=parse_returns(args.path).items(),
         data_type=args.type,
         std_scale=std_scale,
         y_div=ret_max,
+        title_fontsize=fontsize * fontsize_scale,
+        linewidth=linewidth * linewidth_scale,
+        ema_beta=ema_beta,
+        sma_window=sma_window,
+        full_title=False,
     )
     parse_and_plot(
         args,
@@ -881,6 +1053,11 @@ def plot_combined(args):
         data_type="mean_action",
         std_scale=std_scale,
         y_div=1,
+        title_fontsize=fontsize * fontsize_scale,
+        linewidth=linewidth * linewidth_scale,
+        ema_beta=ema_beta,
+        sma_window=sma_window,
+        full_title=False,
     )
     parse_and_plot(
         args,
@@ -889,6 +1066,11 @@ def plot_combined(args):
         data_type=args.type,
         std_scale=std_scale,
         y_div=1,
+        title_fontsize=fontsize * fontsize_scale,
+        linewidth=linewidth * linewidth_scale,
+        ema_beta=ema_beta,
+        sma_window=sma_window,
+        full_title=False,
     )
     parse_and_plot(
         args,
@@ -897,6 +1079,11 @@ def plot_combined(args):
         data_type=args.type,
         std_scale=std_scale,
         y_div=1,
+        title_fontsize=fontsize * fontsize_scale,
+        linewidth=linewidth * linewidth_scale,
+        ema_beta=ema_beta,
+        sma_window=sma_window,
+        full_title=False,
     )
     for x in ax.flat:
         if args.split:
@@ -906,30 +1093,42 @@ def plot_combined(args):
             x.grid(True, which="major", axis="y")
             x.set_xlim(left=0)
         x.minorticks_on()
-        x.tick_params(axis="x", labelsize=fontsize)
-        x.tick_params(axis="y", labelsize=fontsize)
+        x.tick_params(axis="x", labelsize=fontsize * fontsize_scale)
+        x.tick_params(axis="y", labelsize=fontsize * fontsize_scale)
         x.xaxis.set_major_formatter(EngFormatter())
-    if not args.split:
-        leg = ax[axes["returns"]].legend(
-            borderpad=0.05,
-            labelspacing=0.2,
-            fontsize=fontsize * 0.75,
-            columnspacing=0.2,
-            handletextpad=0.2,
-            loc="lower right",
-            ncol=2,
-            # bbox_to_anchor=(0.5, 0.5),
-            # bbox_transform=fig.transFigure,
-        )
-        for leg_line in leg.get_lines():
-            leg_line.set_linewidth(linewidth * 1.25)
-    #     ax[axes["returns"]].set_ylim(0, 1)
-    ax[axes["returns"]].set_ylabel("Return", fontsize=fontsize)
-    ax[axes["actions"]].set_ylabel("Action", fontsize=fontsize)
-    ax[axes["lengths"]].set_ylabel("Episode Length", fontsize=fontsize)
-    ax[axes["goals"]].set_ylabel("Successful Goals", fontsize=fontsize)
-    ax[-1, 0].set_xlabel("Training Steps", fontsize=fontsize)
-    ax[-1, 1].set_xlabel("Training Steps", fontsize=fontsize)
+    # if not args.split:
+    #     leg = ax[axes["goals"]].legend(
+    #         handlelength=0.5,
+    #         borderpad=0.05,
+    #         labelspacing=0.2,
+    #         fontsize=fontsize * fontsize_scale * 0.75,
+    #         columnspacing=0.2,
+    #         handletextpad=0.2,
+    #         loc="lower left",
+    #         ncol=1,
+    #         # bbox_to_anchor=(0.5, 0.0),
+    #         # bbox_transform=fig.transFigure,
+    #     )
+    #     for leg_line in leg.get_lines():
+    #         leg_line.set_linewidth(linewidth * linewidth_scale * 1.25)
+    ax[axes["returns"]].set_ylabel("Return", fontsize=fontsize * fontsize_scale)
+    ax[axes["actions"]].set_ylabel("Action", fontsize=fontsize * fontsize_scale)
+    ax[axes["lengths"]].set_ylabel("Episode Length", fontsize=fontsize * fontsize_scale)
+    ax[axes["goals"]].set_ylabel("Successful Goals", fontsize=fontsize * fontsize_scale)
+    ax[-1, 0].set_xlabel("Training Steps", fontsize=fontsize * fontsize_scale)
+    ax[-1, 1].set_xlabel("Training Steps", fontsize=fontsize * fontsize_scale)
+
+    ax[axes["returns"]].set_ylim([-600, 750])
+
+    filter_str: str = ""
+    if ema_beta is not None:
+        filter_str = rf"EMA $\beta={ema_beta}$, "
+    elif sma_window is not None:
+        filter_str = rf"SMA window: {humanize.metric(sma_window)}, "
+    fig.suptitle(
+        rf"{filter_str}$\mu\pm{std_scale}\sigma$, seeds: {num_seeds}",
+        fontsize=fontsize * fontsize_scale,
+    )
 
     # save the figure to file
     figure_file = Path(
@@ -949,6 +1148,144 @@ def plot_combined(args):
         plt.close()
 
 
+def plot_combined2(args):
+    axes = {"returns": 0, "actions": 1, "lengths": 0, "goals": 1}
+    fontsize_scale: float = 1.0
+    linewidth_scale: float = 1.0
+    fig1, ax1 = plt.subplots(1, 2)
+    fig2, ax2 = plt.subplots(1, 2)
+    ax2[axes["goals"]].set_yscale("log")
+    num_seeds: int = parse_and_plot(
+        args,
+        ax1[axes["returns"]],
+        data=parse_returns(args.path).items(),
+        data_type=args.type,
+        std_scale=std_scale,
+        y_div=ret_max,
+        title_fontsize=fontsize * fontsize_scale,
+        linewidth=linewidth * linewidth_scale,
+        ema_beta=ema_beta,
+        sma_window=sma_window,
+        full_title=False,
+    )
+    parse_and_plot(
+        args,
+        ax1[axes["actions"]],
+        data=parse_actions(args.path).items(),
+        data_type="mean_action",
+        std_scale=std_scale,
+        y_div=1,
+        title_fontsize=fontsize * fontsize_scale,
+        linewidth=linewidth * linewidth_scale,
+        ema_beta=ema_beta,
+        sma_window=sma_window,
+        full_title=False,
+    )
+    parse_and_plot(
+        args,
+        ax2[axes["lengths"]],
+        data=parse_lengths(args.path).items(),
+        data_type=args.type,
+        std_scale=std_scale,
+        y_div=1,
+        title_fontsize=fontsize * fontsize_scale,
+        linewidth=linewidth * linewidth_scale,
+        ema_beta=ema_beta,
+        sma_window=sma_window,
+        full_title=False,
+    )
+    parse_and_plot(
+        args,
+        ax2[axes["goals"]],
+        data=parse_goals(args.path).items(),
+        data_type=args.type,
+        std_scale=std_scale,
+        y_div=1,
+        title_fontsize=fontsize * fontsize_scale,
+        linewidth=linewidth * linewidth_scale,
+        ema_beta=ema_beta,
+        sma_window=sma_window,
+        full_title=False,
+    )
+    for x in np.concatenate([ax1.flat, ax2.flat]):
+        if args.split:
+            x.grid(True, which="both", axis="both")
+        else:
+            x.grid(True, which="both", axis="x")
+            x.grid(True, which="major", axis="y")
+            x.set_xlim(left=0)
+        x.minorticks_on()
+        x.tick_params(axis="x", labelsize=fontsize * fontsize_scale)
+        x.tick_params(axis="y", labelsize=fontsize * fontsize_scale)
+        x.xaxis.set_major_formatter(EngFormatter())
+    if not args.split:
+        leg = ax2[axes["goals"]].legend(
+            handlelength=0.5,
+            borderpad=0.05,
+            labelspacing=0.2,
+            fontsize=fontsize * fontsize_scale * 0.75,
+            columnspacing=0.2,
+            handletextpad=0.2,
+            loc="lower left",
+            ncol=1,
+            # bbox_to_anchor=(0.5, 0.0),
+            # bbox_transform=fig.transFigure,
+        )
+        for leg_line in leg.get_lines():
+            leg_line.set_linewidth(linewidth * linewidth_scale * 1.25)
+    ax1[axes["returns"]].set_ylabel("Return", fontsize=fontsize * fontsize_scale)
+    ax1[axes["actions"]].set_ylabel("Action", fontsize=fontsize * fontsize_scale)
+    ax2[axes["lengths"]].set_ylabel(
+        "Episode Length", fontsize=fontsize * fontsize_scale
+    )
+    ax2[axes["goals"]].set_ylabel(
+        "Successful Goals", fontsize=fontsize * fontsize_scale
+    )
+    ax2[0].set_xlabel("Training Steps", fontsize=fontsize * fontsize_scale)
+    ax2[1].set_xlabel("Training Steps", fontsize=fontsize * fontsize_scale)
+
+    ax1[axes["returns"]].set_ylim([-600, 750])
+
+    filter_str: str = ""
+    if ema_beta is not None:
+        filter_str = rf"EMA $\beta={ema_beta}$, "
+    elif sma_window is not None:
+        filter_str = rf"SMA window: {humanize.metric(sma_window)}, "
+    fig1.suptitle(
+        rf"{filter_str}$\mu\pm{std_scale}\sigma$, seeds: {num_seeds}",
+        fontsize=fontsize * fontsize_scale,
+    )
+
+    # save the figure to file
+    figure_file1 = Path(
+        args.path,
+        "images",
+        f"algo_combined{'_split' if args.split else ''}_a.{file_format}",
+    )
+    figure_file2 = Path(
+        args.path,
+        "images",
+        f"algo_combined{'_split' if args.split else ''}_b.{file_format}",
+    )
+    fig1.tight_layout()
+    fig2.tight_layout()
+    fig1.savefig(
+        fname=figure_file1.as_posix(),
+        format=file_format,
+        bbox_inches="tight",
+        pad_inches=0.0,
+    )
+    fig2.savefig(
+        fname=figure_file2.as_posix(),
+        format=file_format,
+        bbox_inches="tight",
+        pad_inches=0.0,
+    )
+    logger.info(f"saved to: {figure_file1} and {figure_file2}")
+    if not args.show:
+        plt.close()
+
+
 if __name__ == "__main__":
     import argparse
 
@@ -964,7 +1301,8 @@ if __name__ == "__main__":
     parser.add_argument("--actions", action="store_true", default=False)
     parser.add_argument("--lengths", action="store_true", default=False)
     parser.add_argument("--goals", action="store_true", default=False)
-    parser.add_argument("--combined", action="store_true", default=False)
+    parser.add_argument("--combined4", action="store_true", default=False)
+    parser.add_argument("--combined2", action="store_true", default=False)
     parser.add_argument("--all", action="store_true", default=False)
     args = parser.parse_args()
 
@@ -1002,10 +1340,12 @@ if __name__ == "__main__":
 
     ret_max: int = 1
     std_scale: float = 1.0
+    ema_beta: Optional[float] = 0.6
+    sma_window: Optional[int] = None
 
     linewidth: float = 2.0
     alpha: float = 0.2
-    fontsize: int = 15
+    fontsize: float = 15.0
     file_format: str = "png"
 
     if args.all:
@@ -1015,7 +1355,8 @@ if __name__ == "__main__":
         plot_actions(args)
         plot_lengths(args)
         plot_goals(args)
-        plot_combined(args)
+        plot_combined4(args)
+        plot_combined2(args)
     else:
         if args.returns:
             plot_returns(args)
@@ -1029,8 +1370,10 @@ if __name__ == "__main__":
             plot_lengths(args)
         if args.goals:
             plot_goals(args)
-        if args.combined:
-            plot_combined(args)
+        if args.combined4:
+            plot_combined4(args)
+        if args.combined2:
+            plot_combined2(args)
 
     if args.show:
         plt.show()
