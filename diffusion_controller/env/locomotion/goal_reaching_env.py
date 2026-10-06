@@ -25,7 +25,7 @@ def uniform_goal_sampler(
     # or keep the variable randomness.
     # NOTE: Make sure that the goal contains at least one value that is above lower_bound,
     # i.e. some meaningful motion in at least one DOF.
-    if np.all(goal < lower_bound):
+    if np.all(np.abs(goal) < lower_bound):
         bounded_linear = np_random.choice(
             np.concatenate(
                 [
@@ -89,7 +89,7 @@ def normal_goal_sampler(
     # or keep the variable randomness.
     # NOTE: Make sure that the goal contains at least one value that is above lower_bound,
     # i.e. some meaningful motion in at least one DOF.
-    if np.all(goal < lower_bound):
+    if np.all(np.abs(goal) < lower_bound):
         bounded_linear = np.concatenate(
             [
                 np.clip(
