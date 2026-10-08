@@ -107,6 +107,14 @@ def should_ignore(algo_path: str, algo_iter: str) -> bool:
         return True
     if "distqminfix" in algo_iter:
         return True
+    if "rampfix" in algo_iter:
+        return True
+    if "lstm" in algo_iter:
+        return True
+    if "lrsched" in algo_iter:
+        return True
+    if "goalsamplingfix" in algo_iter:
+        return True
     return False
 
 
@@ -400,7 +408,7 @@ def parse_and_plot(
         for idx, cfg in enumerate(d["cfg"]):
             algo_name = cfg.algo.name
             num_envs = cfg.eval_num_envs if data_type == "eval" else cfg.num_envs
-            is_primary = cfg.env.use_goal_direction_in_observation
+            is_primary = not cfg.env.use_goal_direction_in_observation
             if len(d[data_type][idx]) != 0:
                 x, y = d[data_type][idx]
                 if cfg.algo.name in algo_names[2:]:
@@ -440,7 +448,8 @@ def parse_and_plot(
                 logger.warning(
                     f"{algo_name}: Unequal number of seeds (last: {num_seeds}, mlp: {len(y_mlp)}, ltt: {len(y_ltt)}) !"
                 )
-            num_seeds = len(y_ltt)
+            if num_seeds == 0:
+                num_seeds = len(y_ltt)
         else:
             if ((num_seeds != 0) and (num_seeds != len(y_xattn))) or (
                 len(y_xattn) != len(y_adaln)
@@ -448,7 +457,8 @@ def parse_and_plot(
                 logger.warning(
                     f"{algo_name}: Unequal number of seeds (last: {num_seeds}, xattn: {len(y_xattn)}, adaln: {len(y_adaln)}) !"
                 )
-            num_seeds = len(y_xattn)
+            if num_seeds == 0:
+                num_seeds = len(y_xattn)
 
         if not args.split:
             x_xattn, (y_xattn_mean, y_xattn_std) = to_axes(
@@ -1104,7 +1114,7 @@ def plot_combined4(args):
     #         fontsize=fontsize * fontsize_scale * 0.75,
     #         columnspacing=0.2,
     #         handletextpad=0.2,
-    #         loc="lower left",
+    #         loc="lower right",
     #         ncol=1,
     #         # bbox_to_anchor=(0.5, 0.0),
     #         # bbox_transform=fig.transFigure,
