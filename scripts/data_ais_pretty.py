@@ -1,0 +1,1310 @@
+import matplotlib.pyplot as plt
+import numpy as np
+import seaborn as sns
+import csv
+import os
+import pickle
+import itertools
+from pathlib import Path
+from loguru import logger
+from typing import List, Optional, Tuple, Dict
+from copy import deepcopy
+from scipy.interpolate import interp1d
+from matplotlib.lines import Line2D
+
+sns.set_theme()
+
+
+def should_ignore(
+    root_path: str, type_path: str, part_path: str, file_name: str
+) -> bool:
+    if (
+        ("ignore" in root_path)
+        or ("ignore" in type_path)
+        or ("ignore" in part_path)
+        or ("ignore" in file_name)
+    ):
+        return True
+    if file_name == "floor_ccw_kinematics_2.csv":
+        return True
+    if file_name == "floor_ccw_kinematics_3.csv":
+        return True
+    if file_name == "floor_cw_kinematics_3.csv":
+        return True
+    return False
+
+
+def parse_experiment(root_path: str, data_file: str):
+    data = {}
+    paths = os.listdir(root_path)
+    if data_file in paths:
+        paths.remove(data_file)
+    for type_path in paths:
+        data[type_path] = {}
+        for part_path in os.listdir(Path(root_path, type_path)):
+            data[type_path][part_path] = {algo: [] for algo in controllers}
+            for file_name in os.listdir(Path(root_path, type_path, part_path)):
+                if should_ignore(root_path, type_path, part_path, file_name):
+                    continue
+                file_path = Path(root_path, type_path, part_path, file_name)
+                d = np.genfromtxt(file_path, delimiter=",", skip_header=1)
+                with open(file_path) as f:
+                    topic_names = next(csv.reader(f, delimiter=","))
+                assert d.shape[1] == len(topic_names)
+                if int(os.getenv("DEBUG", "0")) == 1:
+                    logger.info(f"{file_name}: {d.shape}")
+                if ("dtdiffpg5xg" in file_name) or ("dtdiffpgxg" in file_name):
+                    data[type_path][part_path][controllers[0]].append((topic_names, d))
+                elif "dtdiffpg6xgd" in file_name:
+                    data[type_path][part_path][controllers[1]].append((topic_names, d))
+                elif "kinematics" in file_name:
+                    data[type_path][part_path][controllers[2]].append((topic_names, d))
+                else:
+                    logger.error("Unknown data file !")
+    return data
+
+
+def load_experiment(root_path: str, reload: bool = False):
+    data_file: str = f"{Path(root_path).parts[-1]}.pkl"
+    if reload:
+        logger.warning(
+            "Reloading and parsing data from logs, this might take a while ..."
+        )
+        data = parse_experiment(root_path, data_file)
+        with open(Path(root_path, data_file), "wb") as f:
+            pickle.dump(data, f)
+    else:
+        with open(Path(root_path, data_file), "rb") as f:
+            data = pickle.load(f)
+    return data
+
+
+def get_data(data, topic_name: str, part_name: str, icr_correction: bool = True):
+    out = {}
+    for t, d_list in data.items():
+        if d_list and (len(d_list) != 3):
+            logger.warning(
+                f"{part_name}: {t} data contains {len(d_list)} repetitions, but we expect exactly 3 !"
+            )
+        out[t] = []
+        for topic_names, d in d_list:
+            idx_data = topic_names.index(topic_name)
+            idx_time = ~np.isnan(d[:, idx_data])
+            x, y = d[idx_time, 0], d[idx_time, idx_data]
+            if ("/gnss_velocity/" in topic_name) and ("backward" in part_name):
+                y *= -1
+            if icr_correction and ("/imu/" in topic_name) and (t == "kinematics"):
+                y /= 0.655
+            out[t].append((x, y))
+    return out
+
+
+def plot(
+    ax,
+    xy,
+    color: str,
+    label: str,
+    linewidth: float,
+    linestyle: str = "-",
+    x_relative: bool = False,
+    x_reference: Optional[np.ndarray] = None,
+):
+    if x_relative and x_reference is not None:
+        assert len(x_reference) == len(xy), (
+            f"Length of XY data pair ({len(xy)}) and reference X ({len(x_reference)}) don't match !"
+        )
+    x_ref = []
+    for i, (x, y) in enumerate(xy):
+        x_ref.append(x[0])
+        if x_relative:
+            if x_reference is not None:
+                x -= x_reference[i]
+            else:
+                x -= x[0]
+        ax.plot(
+            x,
+            y,
+            label=label if i == 0 else "",
+            linestyle=linestyle,
+            color=color,
+            linewidth=linewidth,
+        )
+    return x_ref
+
+
+def plot_hills(args):
+    plot_scale: float = 3.0
+    axes = {
+        hill_parts[0]: (0, 0),
+        hill_parts[1]: (0, 1),
+        hill_parts[2]: (1, 0),
+        hill_parts[3]: (1, 1),
+    }
+    fig, ax = [], []
+    for _ in range(len(hill_types)):
+        f, a = plt.subplots(
+            2, 2, figsize=[sz * plot_scale for sz in plt.rcParams["figure.figsize"]]
+        )
+        fig.append(f)
+        ax.append(a)
+
+    for tp, d_type in load_experiment(args.path + "/hill/", args.reload).items():
+        if tp not in hill_types:
+            continue
+        for pt, d in d_type.items():
+            x_reference = {}
+            for n, pairs in get_data(
+                d, topic_names["linear_cmd"], pt, icr_correction
+            ).items():
+                x_reference[n] = plot(
+                    ax=ax[hill_types.index(tp)][axes[pt.replace(tp, "")]],
+                    xy=pairs,
+                    color=colors[n][1],
+                    label=n + " cmd",
+                    linewidth=linewidth,
+                    x_relative=x_relative,
+                )
+            for n, pairs in get_data(
+                d, topic_names["linear_true"], pt, icr_correction
+            ).items():
+                plot(
+                    ax=ax[hill_types.index(tp)][axes[pt.replace(tp, "")]],
+                    xy=pairs,
+                    color=colors[n][0],
+                    label=n + " true",
+                    linewidth=linewidth,
+                    x_relative=x_relative,
+                    x_reference=x_reference[n],
+                )
+            # for n, pairs in get_data(
+            #     d, topic_names["linear_odom"], pt, icr_correction
+            # ).items():
+            #     plot(
+            #         ax=ax[hill_types.index(tp)][axes[pt.replace(tp, "")]],
+            #         xy=pairs,
+            #         color=colors[n][0],
+            #         label=n + " odom",
+            #         linewidth=linewidth,
+            #         linestyle="--",
+            #         x_relative=x_relative,
+            #         x_reference=x_reference[n],
+            #     )
+
+        fig[hill_types.index(tp)].suptitle(tp)
+
+    for x in itertools.chain(*[x.flat for x in ax]):
+        x.grid(True, which="both", axis="both")
+        x.minorticks_on()
+        x.legend()
+
+    for x in ax:
+        x[axes[hill_parts[0]]].set_title("Forward Up")
+        x[axes[hill_parts[0]]].set_ylabel(r"$v_{x}$ [$\frac{m}{s}$]")
+        x[axes[hill_parts[1]]].set_title("Backward Up")
+        x[axes[hill_parts[2]]].set_title("Forward Down")
+        x[axes[hill_parts[2]]].set_xlabel("Time [s]")
+        x[axes[hill_parts[2]]].set_ylabel(r"$v_{x}$ [$\frac{m}{s}$]")
+        x[axes[hill_parts[3]]].set_title("Backward Down")
+        x[axes[hill_parts[3]]].set_xlabel("Time [s]")
+
+    for i, f in enumerate(fig):
+        figure_file = Path(args.path, "images", f"hills_{hill_types[i]}.{file_format}")
+        f.tight_layout()
+        f.savefig(
+            fname=figure_file.as_posix(),
+            format=file_format,
+            bbox_inches="tight",
+            pad_inches=0.0,
+        )
+        logger.info(f"saved to: {figure_file}")
+    if not args.show:
+        plt.close()
+
+
+def plot_rotations(args):
+    plot_scale: float = 2.0
+    axes = {rotation_parts[0]: 0, rotation_parts[1]: 1}
+    fig, ax = [], []
+    for _ in range(len(rotation_types)):
+        f, a = plt.subplots(
+            2, 1, figsize=[sz * plot_scale for sz in plt.rcParams["figure.figsize"]]
+        )
+        fig.append(f)
+        ax.append(a)
+
+    for tp, d_type in load_experiment(args.path + "/rotation/", args.reload).items():
+        if tp not in rotation_types:
+            continue
+        for pt, d in d_type.items():
+            x_reference = {}
+            for n, pairs in get_data(
+                d, topic_names["angular_cmd"], pt, icr_correction
+            ).items():
+                x_reference[n] = plot(
+                    ax=ax[rotation_types.index(tp)][axes[pt.replace(tp, "")]],
+                    xy=pairs,
+                    color=colors[n][1],
+                    label=n + " cmd",
+                    linewidth=linewidth,
+                    x_relative=x_relative,
+                )
+            for n, pairs in get_data(
+                d, topic_names["angular_true"], pt, icr_correction
+            ).items():
+                plot(
+                    ax=ax[rotation_types.index(tp)][axes[pt.replace(tp, "")]],
+                    xy=pairs,
+                    color=colors[n][0],
+                    label=n + " true",
+                    linewidth=linewidth,
+                    x_relative=x_relative,
+                    x_reference=x_reference[n],
+                )
+            # for n, pairs in get_data(
+            #     d, topic_names["angular_odom"], pt, icr_correction
+            # ).items():
+            #     plot(
+            #         ax=ax[rotation_types.index(tp)][axes[pt.replace(tp, "")]],
+            #         xy=pairs,
+            #         color=colors[n][0],
+            #         label=n + " odom",
+            #         linewidth=linewidth,
+            #         linestyle="--",
+            #         x_relative=x_relative,
+            #         x_reference=x_reference[n],
+            #     )
+
+        fig[rotation_types.index(tp)].suptitle(tp)
+
+    for x in itertools.chain(*[x.flat for x in ax]):
+        x.grid(True, which="both", axis="both")
+        x.minorticks_on()
+        x.legend()
+
+    for x in ax:
+        x[axes[rotation_parts[0]]].set_title("Clockwise")
+        x[axes[rotation_parts[0]]].set_ylabel(r"$\omega_{z}$ [$\frac{rad}{s}$]")
+        x[axes[rotation_parts[1]]].set_title("Counter-Clockwise")
+        x[axes[rotation_parts[1]]].set_xlabel("Time [s]")
+        x[axes[rotation_parts[1]]].set_ylabel(r"$\omega_{z}$ [$\frac{rad}{s}$]")
+
+    for i, f in enumerate(fig):
+        figure_file = Path(
+            args.path, "images", f"rotations_{rotation_types[i]}.{file_format}"
+        )
+        f.tight_layout()
+        f.savefig(
+            fname=figure_file.as_posix(),
+            format=file_format,
+            bbox_inches="tight",
+            pad_inches=0.0,
+        )
+        logger.info(f"saved to: {figure_file}")
+    if not args.show:
+        plt.close()
+
+
+def plot_circles(args):
+    plot_scale: float = 2.5
+    axes = {
+        circle_parts[0]: (0, 0),
+        circle_parts[2]: (0, 1),
+        circle_parts[1]: (1, 0),
+        circle_parts[3]: (1, 1),
+    }
+    fig_a, ax_a, fig_l, ax_l = [], [], [], []
+    for _ in range(len(circle_types)):
+        f, a = plt.subplots(
+            2, 2, figsize=[sz * plot_scale for sz in plt.rcParams["figure.figsize"]]
+        )
+        fig_a.append(f)
+        ax_a.append(a)
+        f, a = plt.subplots(
+            2, 2, figsize=[sz * plot_scale for sz in plt.rcParams["figure.figsize"]]
+        )
+        fig_l.append(f)
+        ax_l.append(a)
+
+    for tp, d_type in load_experiment(args.path + "/circle/", args.reload).items():
+        if tp not in circle_types:
+            continue
+        for pt, d in d_type.items():
+            x_reference = {}
+            for n, pairs in get_data(
+                d, topic_names["linear_cmd"], pt, icr_correction
+            ).items():
+                x_reference[n] = plot(
+                    ax=ax_l[circle_types.index(tp)][axes[pt.replace(tp, "")]],
+                    xy=pairs,
+                    color=colors[n][1],
+                    label=n + " cmd",
+                    linewidth=linewidth,
+                    x_relative=x_relative,
+                )
+            for n, pairs in get_data(
+                d, topic_names["linear_true"], pt, icr_correction
+            ).items():
+                plot(
+                    ax=ax_l[circle_types.index(tp)][axes[pt.replace(tp, "")]],
+                    xy=pairs,
+                    color=colors[n][0],
+                    label=n + " true",
+                    linewidth=linewidth,
+                    x_relative=x_relative,
+                    x_reference=x_reference[n],
+                )
+            # for n, pairs in get_data(
+            #     d, topic_names["linear_odom"], pt, icr_correction
+            # ).items():
+            #     plot(
+            #         ax=ax_l[circle_types.index(tp)][axes[pt.replace(tp, "")]],
+            #         xy=pairs,
+            #         color=colors[n][0],
+            #         label=n + " odom",
+            #         linewidth=linewidth,
+            #         linestyle="--",
+            #         x_relative=x_relative,
+            #         x_reference=x_reference[n],
+            #     )
+
+            x_reference = {}
+            for n, pairs in get_data(
+                d, topic_names["angular_cmd"], pt, icr_correction
+            ).items():
+                x_reference[n] = plot(
+                    ax=ax_a[circle_types.index(tp)][axes[pt.replace(tp, "")]],
+                    xy=pairs,
+                    color=colors[n][1],
+                    label=n + " cmd",
+                    linewidth=linewidth,
+                    x_relative=x_relative,
+                )
+            for n, pairs in get_data(
+                d, topic_names["angular_true"], pt, icr_correction
+            ).items():
+                plot(
+                    ax=ax_a[circle_types.index(tp)][axes[pt.replace(tp, "")]],
+                    xy=pairs,
+                    color=colors[n][0],
+                    label=n + " true",
+                    linewidth=linewidth,
+                    x_relative=x_relative,
+                    x_reference=x_reference[n],
+                )
+            # for n, pairs in get_data(
+            #     d, topic_names["angular_odom"], pt, icr_correction
+            # ).items():
+            #     plot(
+            #         ax=ax_a[circle_types.index(tp)][axes[pt.replace(tp, "")]],
+            #         xy=pairs,
+            #         color=colors[n][0],
+            #         label=n + " odom",
+            #         linewidth=linewidth,
+            #         linestyle="--",
+            #         x_relative=x_relative,
+            #         x_reference=x_reference[n],
+            #     )
+
+        fig_l[circle_types.index(tp)].suptitle(tp)
+        fig_a[circle_types.index(tp)].suptitle(tp)
+
+    for x in itertools.chain(*[x.flat for x in ax_a + ax_l]):
+        x.grid(True, which="both", axis="both")
+        x.minorticks_on()
+        x.legend()
+
+    for x in ax_a + ax_l:
+        x[axes[circle_parts[0]]].set_title("Clockwise Forward")
+        x[axes[circle_parts[2]]].set_title("Counter-Clockwise Forward")
+        x[axes[circle_parts[1]]].set_title("Clockwise Backward")
+        x[axes[circle_parts[1]]].set_xlabel("Time [s]")
+        x[axes[circle_parts[3]]].set_title("Counter-Clockwise Backward")
+        x[axes[circle_parts[3]]].set_xlabel("Time [s]")
+    for x in ax_a:
+        x[axes[circle_parts[0]]].set_ylabel(r"$\omega_{z}$ [$\frac{rad}{s}$]")
+        x[axes[circle_parts[1]]].set_ylabel(r"$\omega_{z}$ [$\frac{rad}{s}$]")
+    for x in ax_l:
+        x[axes[circle_parts[0]]].set_ylabel(r"$v_{x}$ [$\frac{m}{s}$]")
+        x[axes[circle_parts[1]]].set_ylabel(r"$v_{x}$ [$\frac{m}{s}$]")
+
+    types: List[str] = ["linear", "angular"]
+    for i, fig in enumerate([fig_l, fig_a]):
+        for j, f in enumerate(fig):
+            figure_file = Path(
+                args.path,
+                "images",
+                f"circles_{types[i]}_{circle_types[j]}.{file_format}",
+            )
+            f.tight_layout()
+            f.savefig(
+                fname=figure_file.as_posix(),
+                format=file_format,
+                bbox_inches="tight",
+                pad_inches=0.0,
+            )
+            logger.info(f"saved to: {figure_file}")
+    if not args.show:
+        plt.close()
+
+
+def extract_data(
+    xy,
+    is_reference: bool,
+    x_reference=None,
+    x_range=None,
+    tail_offsets: Tuple[float, float] = (0, 0),
+):
+    if is_reference:
+        x_reference, x_range = [], []
+    xy_out = []
+    for i, (x, y) in enumerate(xy):
+        if is_reference:
+            x_reference.append(x[0])
+            x -= x[0]
+            x = x[y != 0]
+            y = y[y != 0]
+            if int(os.getenv("DEBUG", "0")) == 2:
+                plt.plot(x, y, color="grey")
+            y = y[x >= x[0] + tail_offsets[0]]
+            x = x[x >= x[0] + tail_offsets[0]]
+            y = y[x <= x[-1] - tail_offsets[1]]
+            x = x[x <= x[-1] - tail_offsets[1]]
+            if len(x) <= 2:
+                logger.error(
+                    "Not enough data in extracted slice - offset intervals are too big."
+                )
+            x_range.append([x[0], x[-1]])
+            if int(os.getenv("DEBUG", "0")) == 2:
+                plt.plot(x, y, color="r")
+        else:
+            assert (x_reference is not None) and (x_range is not None), (
+                "Data is not reference, but no external reference was provided !"
+            )
+            x -= x_reference[i]
+            if int(os.getenv("DEBUG", "0")) == 2:
+                plt.plot(x, y, color="grey")
+            y = y[x >= x_range[i][0]]
+            x = x[x >= x_range[i][0]]
+            y = y[x <= x_range[i][1]]
+            x = x[x <= x_range[i][1]]
+            if int(os.getenv("DEBUG", "0")) == 2:
+                plt.plot(x, y, color="b")
+        xy_out.append((x, y))
+    return (xy_out, (x_reference, x_range) if is_reference else None)
+
+
+def process_data(command, actual, interpolation: str, part: str = ""):
+    assert len(command) == len(actual)
+    errors, biases = np.zeros(len(command)), np.zeros(len(command))
+    for i in range(len(command)):
+        xc, yc = command[i]
+        xa, ya = actual[i]
+        biases[i] = np.abs(np.mean(yc) - np.mean(ya))
+        if len(yc) > len(ya):
+            interp_func = interp1d(xa, ya, kind=interpolation, fill_value="extrapolate")
+            ya = interp_func(xc)
+            if int(os.getenv("DEBUG", "0")) == 2:
+                plt.plot(xc, yc, color="r")
+                plt.plot(xc, ya, color="b")
+        else:
+            interp_func = interp1d(xc, yc, kind=interpolation, fill_value="extrapolate")
+            yc = interp_func(xa)
+            if int(os.getenv("DEBUG", "0")) == 2:
+                plt.plot(xa, yc, color="r")
+                plt.plot(xa, ya, color="b")
+        # MAE
+        errors[i] = np.mean(np.abs(yc - ya))
+        # RMSE
+        # errors[i] = np.sqrt(np.mean((yc - ya) ** 2))
+    # restore the direction sign
+    # if ("_backward" in part) or ("_cw" in part):
+    #     errors *= -1
+    #     biases *= -1
+    return errors, biases
+
+
+def plot_hills_stats(args):
+    fontsize_scale: float = 1.1
+    linewidth_scale: float = 1.3
+    plot_scale: float = 1.6
+    ax_up, ax_dn = 0, 1
+    fig, ax = [], []
+    for _ in range(2):
+        f, x = plt.subplots(
+            3,  # fake axes for plot scaling
+            len(hill_types),
+            figsize=[sz * plot_scale for sz in plt.rcParams["figure.figsize"]],
+        )
+        fig.append(f)
+        ax.append(x)
+    for x in itertools.chain(*[x[1:].flat for x in ax]):
+        x.set_axis_off()
+
+    for tp, d_type in load_experiment(args.path + "/hill/", args.reload).items():
+        if tp not in hill_types:
+            continue
+        diffs = {}
+        for pt, d in d_type.items():
+            if pt.replace(tp, "") not in hill_parts:
+                continue
+            cmd, actual = {}, {}
+            if int(os.getenv("DEBUG", "0")) == 2:
+                plt.figure(f"debug_{pt}")
+            for n, pairs in get_data(
+                d, topic_names["linear_cmd"], pt, icr_correction
+            ).items():
+                cmd[n] = extract_data(
+                    pairs,
+                    is_reference=True,
+                    tail_offsets=hill_offsets[tp][pt.replace(tp, "")],
+                )
+            for n, pairs in get_data(
+                d, topic_names["linear_true"], pt, icr_correction
+            ).items():
+                actual[n] = extract_data(
+                    pairs,
+                    is_reference=False,
+                    x_reference=cmd[n][1][0],
+                    x_range=cmd[n][1][1],
+                )
+            diff = {
+                pt.replace(tp, ""): {
+                    algo: np.mean(
+                        process_data(cmd[algo][0], actual[algo][0], interpolation, pt),
+                        axis=-1,
+                        keepdims=True,
+                    )
+                    for algo in controllers
+                }
+            }
+            if tp in diffs:
+                diffs[tp].update(diff)
+            else:
+                diffs[tp] = diff
+
+        for direction, xtick in zip(hill_parts, hill_part_positions):
+            if direction in diffs[tp]:
+                for controller in controllers:
+                    y = diffs[tp][direction][controller]
+                    x = xtick + algo_offsets[controller]
+                    ax[ax_dn if "_down" in direction else ax_up][
+                        0, hill_types.index(tp)
+                    ].plot(
+                        [x, x],
+                        y,
+                        marker="",
+                        color=colors[controller][0],
+                        linestyle=":",
+                        linewidth=linewidth * linewidth_scale,
+                    )
+                    ax[ax_dn if "_down" in direction else ax_up][
+                        0, hill_types.index(tp)
+                    ].scatter(
+                        x,
+                        y[0],
+                        marker=stats_marker[0],
+                        color=colors[controller][0],
+                        s=stats_markersize[0],
+                        linewidths=stats_markerwidth[0],
+                    )
+                    ax[ax_dn if "_down" in direction else ax_up][
+                        0, hill_types.index(tp)
+                    ].scatter(
+                        x,
+                        y[1],
+                        marker=stats_marker[1],
+                        color=colors[controller][0],
+                        s=stats_markersize[1],
+                        linewidths=stats_markerwidth[1],
+                    )
+        for x in ax:
+            x[0, hill_types.index(tp)].set_title(
+                hill_names[hill_types.index(tp)], fontsize=fontsize * fontsize_scale
+            )
+
+    fig[ax_up].suptitle("Hill Climbing", fontsize=fontsize * fontsize_scale)
+    fig[ax_dn].suptitle("Hill Descending", fontsize=fontsize * fontsize_scale)
+    for x in itertools.chain(*[x.flat for x in ax]):
+        x.grid(True, which="both", axis="y")
+        x.grid(True, which="major", axis="x")
+        x.minorticks_on()
+        x.tick_params(axis="x", labelsize=fontsize * fontsize_scale)
+        x.tick_params(axis="y", labelsize=fontsize * fontsize_scale)
+        x.set_xticks(hill_part_positions[: len(hill_labels)])
+        x.set_xticklabels(hill_labels)
+        x.set_ylim([0.0, 0.4])
+    for x in ax:
+        x[0, 0].set_ylabel(
+            r"$v_{x}$ Absolute Error [$\frac{m}{s}$]",
+            fontsize=fontsize * fontsize_scale,
+        )
+    legend = [
+        Line2D(
+            [0],
+            [0],
+            marker="o",
+            color=colors[controller][0],
+            linestyle="",
+            label=controller_labels[controllers.index(controller)],
+        )
+        for controller in controllers
+    ]
+    legend += [
+        Line2D(
+            [0],
+            [0],
+            marker=marker,
+            color="gray",
+            linestyle="",
+            markeredgewidth=stats_markerwidth[stats_marker.index(marker)],
+            markersize=10,
+            label=stats_marker_labels[stats_marker.index(marker)],
+        )
+        for marker in stats_marker
+    ]
+    for x in ax:
+        x[0, -1].legend(
+            handles=legend,
+            handlelength=0.5,
+            borderpad=0.05,
+            labelspacing=0.2,
+            fontsize=fontsize * fontsize_scale * 0.75,
+            columnspacing=0.2,
+            handletextpad=0.2,
+            # loc="upper center",
+            # ncol=1,
+            # bbox_to_anchor=(0.5, 0.0),
+            # bbox_transform=fig.transFigure,
+        )
+
+    dirs: List[str] = ["up", "down"]
+    for i, f in enumerate(fig):
+        figure_file = Path(args.path, "images", f"hills_{dirs[i]}_stats.{file_format}")
+        f.tight_layout()
+        f.savefig(
+            fname=figure_file.as_posix(),
+            format=file_format,
+            bbox_inches="tight",
+            pad_inches=0.0,
+        )
+        logger.info(f"saved to: {figure_file}")
+    if not args.show:
+        plt.close()
+
+
+def plot_rotations_stats(args):
+    fontsize_scale: float = 1.1
+    linewidth_scale: float = 1.3
+    plot_scale: float = 1.8
+    fig, ax = plt.subplots(
+        3,  # fake axes for plot scaling
+        len(rotation_types),
+        figsize=[sz * plot_scale for sz in plt.rcParams["figure.figsize"]],
+    )
+    for x in ax[1:].flat:
+        x.set_axis_off()
+
+    for tp, d_type in load_experiment(args.path + "/rotation/", args.reload).items():
+        if tp not in rotation_types:
+            continue
+        diffs = {}
+        for pt, d in d_type.items():
+            if pt.replace(tp, "") not in rotation_parts:
+                continue
+            cmd, actual = {}, {}
+            if int(os.getenv("DEBUG", "0")) == 2:
+                plt.figure(f"debug_{pt}")
+            for n, pairs in get_data(
+                d, topic_names["angular_cmd"], pt, icr_correction
+            ).items():
+                cmd[n] = extract_data(
+                    pairs,
+                    is_reference=True,
+                    tail_offsets=rotation_offsets[tp][pt.replace(tp, "")],
+                )
+            for n, pairs in get_data(
+                d, topic_names["angular_true"], pt, icr_correction
+            ).items():
+                actual[n] = extract_data(
+                    pairs,
+                    is_reference=False,
+                    x_reference=cmd[n][1][0],
+                    x_range=cmd[n][1][1],
+                )
+            diff = {
+                pt.replace(tp, ""): {
+                    algo: np.mean(
+                        process_data(cmd[algo][0], actual[algo][0], interpolation, pt),
+                        axis=-1,
+                        keepdims=True,
+                    )
+                    for algo in controllers
+                }
+            }
+            if tp in diffs:
+                diffs[tp].update(diff)
+            else:
+                diffs[tp] = diff
+
+        for direction, xtick in zip(rotation_parts, rotation_part_positions):
+            if direction in diffs[tp]:
+                for controller in controllers:
+                    y = diffs[tp][direction][controller]
+                    x = xtick + algo_offsets[controller]
+                    ax[0, rotation_types.index(tp)].plot(
+                        [x, x],
+                        y,
+                        marker="",
+                        color=colors[controller][0],
+                        linestyle=":",
+                        linewidth=linewidth * linewidth_scale,
+                    )
+                    ax[0, rotation_types.index(tp)].scatter(
+                        x,
+                        y[0],
+                        marker=stats_marker[0],
+                        color=colors[controller][0],
+                        s=stats_markersize[0],
+                        linewidths=stats_markerwidth[0],
+                    )
+                    ax[0, rotation_types.index(tp)].scatter(
+                        x,
+                        y[1],
+                        marker=stats_marker[1],
+                        color=colors[controller][0],
+                        s=stats_markersize[1],
+                        linewidths=stats_markerwidth[1],
+                    )
+        ax[0, rotation_types.index(tp)].set_title(
+            rotation_names[rotation_types.index(tp)], fontsize=fontsize * fontsize_scale
+        )
+
+    fig.suptitle("In-place Rotations", fontsize=fontsize * fontsize_scale)
+    for x in ax.flat:
+        x.grid(True, which="both", axis="y")
+        x.grid(True, which="major", axis="x")
+        x.minorticks_on()
+        x.tick_params(axis="x", labelsize=fontsize * fontsize_scale)
+        x.tick_params(axis="y", labelsize=fontsize * fontsize_scale)
+        x.set_xticks(rotation_part_positions[: len(rotation_labels)])
+        x.set_xticklabels(rotation_labels)
+        x.set_ylim([0.0, 0.4])
+    ax[0, 0].set_ylabel(
+        r"$\omega_{z}$ Absolute Error [$\frac{rad}{s}$]",
+        fontsize=fontsize * fontsize_scale,
+    )
+    legend = [
+        Line2D(
+            [0],
+            [0],
+            marker="o",
+            color=colors[controller][0],
+            linestyle="",
+            label=controller_labels[controllers.index(controller)],
+        )
+        for controller in controllers
+    ]
+    legend += [
+        Line2D(
+            [0],
+            [0],
+            marker=marker,
+            color="gray",
+            linestyle="",
+            markeredgewidth=stats_markerwidth[stats_marker.index(marker)],
+            markersize=10,
+            label=stats_marker_labels[stats_marker.index(marker)],
+        )
+        for marker in stats_marker
+    ]
+    ax[0, -1].legend(
+        handles=legend,
+        handlelength=0.5,
+        borderpad=0.05,
+        labelspacing=0.2,
+        fontsize=fontsize * fontsize_scale * 0.7,
+        columnspacing=0.2,
+        handletextpad=0.2,
+        # loc="upper center",
+        # ncol=1,
+        # bbox_to_anchor=(0.5, 0.0),
+        # bbox_transform=fig.transFigure,
+    )
+
+    figure_file = Path(args.path, "images", f"rotations_stats.{file_format}")
+    fig.tight_layout()
+    fig.savefig(
+        fname=figure_file.as_posix(),
+        format=file_format,
+        bbox_inches="tight",
+        pad_inches=0.0,
+    )
+    logger.info(f"saved to: {figure_file}")
+    if not args.show:
+        plt.close()
+
+
+def plot_circles_stats(args):
+    fontsize_scale: float = 1.1
+    linewidth_scale: float = 1.3
+    plot_scale: float = 1.2
+    ax_linear, ax_angular = 0, 1
+    fig, ax = plt.subplots(
+        2,
+        len(circle_types) + 1,  # FIXME(circle-types): we currently have only one type
+        figsize=[sz * plot_scale for sz in plt.rcParams["figure.figsize"]],
+    )
+    # FIXME(circle-types): we currently have only one type
+    for x in [ax[0, 1], ax[1, 1]]:
+        x.set_axis_off()
+
+    for tp, d_type in load_experiment(args.path + "/circle/", args.reload).items():
+        if tp not in circle_types:
+            continue
+        diffs_linear, diffs_angular = {}, {}
+        for pt, d in d_type.items():
+            if pt.replace(tp, "") not in circle_parts:
+                continue
+            cmd_linear, actual_linear = {}, {}
+            cmd_angular, actual_angular = {}, {}
+            if int(os.getenv("DEBUG", "0")) == 2:
+                plt.figure(f"debug_{pt}")
+            for n, pairs in get_data(
+                d, topic_names["linear_cmd"], pt, icr_correction
+            ).items():
+                cmd_linear[n] = extract_data(
+                    pairs,
+                    is_reference=True,
+                    tail_offsets=circle_offsets[tp][pt.replace(tp, "")],
+                )
+            for n, pairs in get_data(
+                d, topic_names["linear_true"], pt, icr_correction
+            ).items():
+                actual_linear[n] = extract_data(
+                    pairs,
+                    is_reference=False,
+                    x_reference=cmd_linear[n][1][0],
+                    x_range=cmd_linear[n][1][1],
+                )
+            diff = {
+                pt.replace(tp, ""): {
+                    algo: np.mean(
+                        process_data(
+                            cmd_linear[algo][0],
+                            actual_linear[algo][0],
+                            interpolation,
+                            pt.replace("_cw", ""),
+                        ),
+                        axis=-1,
+                        keepdims=True,
+                    )
+                    for algo in controllers
+                }
+            }
+            if tp in diffs_linear:
+                diffs_linear[tp].update(diff)
+            else:
+                diffs_linear[tp] = diff
+            for n, pairs in get_data(
+                d, topic_names["angular_cmd"], pt, icr_correction
+            ).items():
+                cmd_angular[n] = extract_data(
+                    pairs,
+                    is_reference=True,
+                    tail_offsets=circle_offsets[tp][pt.replace(tp, "")],
+                )
+            for n, pairs in get_data(
+                d, topic_names["angular_true"], pt, icr_correction
+            ).items():
+                actual_angular[n] = extract_data(
+                    pairs,
+                    is_reference=False,
+                    x_reference=cmd_angular[n][1][0],
+                    x_range=cmd_angular[n][1][1],
+                )
+            diff = {
+                pt.replace(tp, ""): {
+                    algo: np.mean(
+                        process_data(
+                            cmd_angular[algo][0],
+                            actual_angular[algo][0],
+                            interpolation,
+                            pt.replace("_backward", ""),
+                        ),
+                        axis=-1,
+                        keepdims=True,
+                    )
+                    for algo in controllers
+                }
+            }
+            if tp in diffs_angular:
+                diffs_angular[tp].update(diff)
+            else:
+                diffs_angular[tp] = diff
+
+        for direction, xtick in zip(circle_parts, circle_part_positions):
+            if direction in diffs_linear[tp]:
+                for controller in controllers:
+                    y = diffs_linear[tp][direction][controller]
+                    x = xtick + algo_offsets[controller]
+                    ax[ax_linear, circle_types.index(tp)].plot(
+                        [x, x],
+                        y,
+                        marker="",
+                        color=colors[controller][0],
+                        linestyle=":",
+                        linewidth=linewidth * linewidth_scale,
+                    )
+                    ax[ax_linear, circle_types.index(tp)].scatter(
+                        x,
+                        y[0],
+                        marker=stats_marker[0],
+                        color=colors[controller][0],
+                        s=stats_markersize[0],
+                        linewidths=stats_markerwidth[0],
+                    )
+                    ax[ax_linear, circle_types.index(tp)].scatter(
+                        x,
+                        y[1],
+                        marker=stats_marker[1],
+                        color=colors[controller][0],
+                        s=stats_markersize[1],
+                        linewidths=stats_markerwidth[1],
+                    )
+            if direction in diffs_angular[tp]:
+                for controller in controllers:
+                    y = diffs_angular[tp][direction][controller]
+                    x = xtick + algo_offsets[controller]
+                    ax[ax_angular, circle_types.index(tp)].plot(
+                        [x, x],
+                        y,
+                        marker="",
+                        color=colors[controller][0],
+                        linestyle=":",
+                        linewidth=linewidth * linewidth_scale,
+                    )
+                    ax[ax_angular, circle_types.index(tp)].scatter(
+                        x,
+                        y[0],
+                        marker=stats_marker[0],
+                        color=colors[controller][0],
+                        s=stats_markersize[0],
+                        linewidths=stats_markerwidth[0],
+                    )
+                    ax[ax_angular, circle_types.index(tp)].scatter(
+                        x,
+                        y[1],
+                        marker=stats_marker[1],
+                        color=colors[controller][0],
+                        s=stats_markersize[1],
+                        linewidths=stats_markerwidth[1],
+                    )
+        ax[ax_linear, circle_types.index(tp)].set_title(
+            circle_names[circle_types.index(tp)], fontsize=fontsize * fontsize_scale
+        )
+        ax[ax_angular, circle_types.index(tp)].set_title(
+            circle_names[circle_types.index(tp)], fontsize=fontsize * fontsize_scale
+        )
+
+    fig.suptitle("Circles", fontsize=fontsize * fontsize_scale)
+    for x in ax.flat:
+        x.grid(True, which="both", axis="y")
+        x.grid(True, which="major", axis="x")
+        x.minorticks_on()
+        x.tick_params(axis="x", labelsize=fontsize * fontsize_scale)
+        x.tick_params(axis="y", labelsize=fontsize * fontsize_scale)
+        x.set_xticks(circle_part_positions[: len(circle_labels)])
+        x.set_xticklabels(circle_labels)
+        x.set_ylim([0.0, 0.5])
+    ax[ax_linear, 0].set_ylabel(
+        r"$v_{x}$ Absolute Error [$\frac{m}{s}$]",
+        fontsize=fontsize * fontsize_scale,
+    )
+    ax[ax_angular, 0].set_ylabel(
+        r"$\omega_{z}$ Absolute Error [$\frac{rad}{s}$]",
+        fontsize=fontsize * fontsize_scale,
+    )
+    legend = [
+        Line2D(
+            [0],
+            [0],
+            marker="o",
+            color=colors[controller][0],
+            linestyle="",
+            label=controller_labels[controllers.index(controller)],
+        )
+        for controller in controllers
+    ]
+    legend += [
+        Line2D(
+            [0],
+            [0],
+            marker=marker,
+            color="gray",
+            linestyle="",
+            markeredgewidth=stats_markerwidth[stats_marker.index(marker)],
+            markersize=10,
+            label=stats_marker_labels[stats_marker.index(marker)],
+        )
+        for marker in stats_marker
+    ]
+    ax[0, -1].legend(
+        handles=legend,
+        handlelength=0.5,
+        borderpad=0.05,
+        labelspacing=0.2,
+        fontsize=fontsize * fontsize_scale * 0.75,
+        columnspacing=0.2,
+        handletextpad=0.2,
+        # loc="upper center",
+        # ncol=1,
+        # bbox_to_anchor=(0.5, 0.0),
+        # bbox_transform=fig.transFigure,
+    )
+
+    figure_file = Path(args.path, "images", f"circles_stats.{file_format}")
+    fig.tight_layout()
+    fig.savefig(
+        fname=figure_file.as_posix(),
+        format=file_format,
+        bbox_inches="tight",
+        pad_inches=0.0,
+    )
+    logger.info(f"saved to: {figure_file}")
+    if not args.show:
+        plt.close()
+
+
+if __name__ == "__main__":
+    import argparse
+
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--path", type=str, required=True)
+    parser.add_argument("--reload", action="store_true", default=False)
+    parser.add_argument("--show", action="store_true", default=False)
+    parser.add_argument("--hills", action="store_true", default=False)
+    parser.add_argument("--rotations", action="store_true", default=False)
+    parser.add_argument("--circles", action="store_true", default=False)
+    parser.add_argument("--hills-stats", action="store_true", default=False)
+    parser.add_argument("--rotations-stats", action="store_true", default=False)
+    parser.add_argument("--circles-stats", action="store_true", default=False)
+    parser.add_argument("--all", action="store_true", default=False)
+    args = parser.parse_args()
+
+    hill_types: List[str] = [
+        "difficult_hill",
+        "hill_sequence",
+        "long_hill",
+        "hill_sideways",
+    ]
+    rotation_types: List[str] = [
+        "concrete",
+        "floor",
+        "gravel",
+        "small_grass",
+        "small_grass_gradual",
+        # "medium_grass",
+    ]
+    circle_types: List[str] = ["circle_inclined"]
+    hill_parts: List[str] = [
+        "_forward",
+        "_backward",
+        "_forward_down",
+        "_backward_down",
+    ]
+    rotation_parts: List[str] = ["_cw", "_ccw"]
+    circle_parts: List[str] = ["_cw", "_backward_cw", "_ccw", "_backward_ccw"]
+    controllers: List[str] = ["agent_goal", "agent_goal_dir", "kinematics"]
+
+    icr_correction: bool = True
+    x_relative: bool = True
+    interpolation: str = "linear"
+
+    c = plt.rcParams["axes.prop_cycle"].by_key()["color"]  # theme default
+    c1 = sns.color_palette("deep")
+    c2 = sns.color_palette("pastel")
+    colors = {
+        controllers[0]: (c1[0], c2[0]),
+        controllers[1]: (c1[1], c2[1]),
+        controllers[2]: (c1[2], c2[2]),
+    }
+
+    linewidth: float = 2.0
+    alpha: float = 0.2
+    fontsize: float = 15.0
+    markersize: float = 10
+    stats_marker: List[str] = ["_", "X"]
+    stats_markersize: List[int] = [150, 100]
+    stats_markerwidth: List[float] = [3.5, 0.0]
+    file_format: str = "png"
+    algo_offsets: Dict[str, float] = {
+        controllers[0]: -0.15,
+        controllers[1]: 0.0,
+        controllers[2]: 0.15,
+    }
+    hill_part_positions: List[float] = [0.0, 1.0, 0.0, 1.0]
+    rotation_part_positions: List[float] = [0.0, 1.0]
+    circle_part_positions: List[float] = [0.0, 1.0, 2.0, 3.0]
+    stats_marker_labels: List[str] = ["MAE", "Absolute Offset"]
+    controller_labels: List[str] = ["DiTLoCo", "DiTLoCo+EKF", "Kinematics"]
+    hill_labels: List[str] = ["+", "-"]
+    rotation_labels: List[str] = ["-", "+"]
+    circle_labels: List[str] = ["+\n-", "-\n-", "+\n+", "-\n+"]
+    hill_names: List[str] = ["Short", "Sequence", "Long", "Sideways"]
+    rotation_names: List[str] = [
+        "Concrete",
+        "Floor",
+        "Gravel",
+        "Grass",
+        "Grass Dynamic",
+    ]
+    circle_names: List[str] = ["Inclined on Hill"]
+
+    # (2.0, 0.7)
+    hill_offsets = {
+        hill_types[0]: {
+            hill_parts[0]: (1.8, 0.1),
+            hill_parts[1]: (1.8, 0.1),
+            hill_parts[2]: (1.0, 0.3),
+            hill_parts[3]: (1.5, 0.2),
+        },
+        hill_types[1]: {
+            # start -> 2.5 for goal_dir
+            hill_parts[0]: (2.1, 0.1),
+            # start -> 2.1 for goal_dir
+            hill_parts[1]: (1.9, 0.5),
+            # start -> 2.5 for goal_dir
+            hill_parts[2]: (1.9, 0.1),
+            hill_parts[3]: (2.0, 0.2),
+        },
+        hill_types[2]: {
+            hill_parts[0]: (2.1, 0.8),
+            hill_parts[1]: (2.3, 0.2),
+            hill_parts[2]: (2.1, 0.5),
+            hill_parts[3]: (2.5, 0.2),
+        },
+        hill_types[3]: {
+            hill_parts[0]: (2.4, 0.1),
+            hill_parts[1]: (2.5, 0.1),
+            hill_parts[2]: (2.0, 0.1),
+            hill_parts[3]: (1.4, 0.1),
+        },
+    }
+    # (5.4, 0.2)
+    rotation_offsets = {
+        # cw start -> 2.4 for goal_dir
+        rotation_types[0]: {
+            rotation_parts[0]: (2.0, 0.1),
+            rotation_parts[1]: (3.0, 0.1),
+        },
+        rotation_types[1]: {
+            rotation_parts[0]: (2.6, 0.2),
+            rotation_parts[1]: (4.2, 0.1),
+        },
+        rotation_types[2]: {
+            rotation_parts[0]: (2.5, 0.1),
+            rotation_parts[1]: (2.9, 0.2),
+        },
+        rotation_types[3]: {
+            rotation_parts[0]: (2.7, 0.1),
+            rotation_parts[1]: (5.4, 0.2),
+        },
+        rotation_types[4]: {
+            rotation_parts[0]: (0.5, 0.1),
+            rotation_parts[1]: (1.0, 0.1),
+        },
+    }
+    # (1.9, 0.1)
+    circle_offsets = {
+        circle_types[0]: {
+            circle_parts[0]: (2.2, 0.1),
+            circle_parts[1]: (1.6, 0.1),
+            circle_parts[2]: (2.5, 0.1),
+            circle_parts[3]: (2.5, 0.1),
+        }
+    }
+
+    robot_prefix: str = "/orpheusxr_1"
+    chassis_prefix: str = "/chassis"
+    sensors_prefix: str = "/sensors"
+    localization_prefix: str = "/localization"
+    topic_names = {
+        "linear_true": robot_prefix + chassis_prefix + "/gnss_velocity/ground",
+        "linear_cmd": robot_prefix + chassis_prefix + "/cmd_vel/linear/x",
+        "linear_odom": robot_prefix
+        + localization_prefix
+        + "/ekf/odometry/local/twist/twist/linear/x",
+        "angular_true": robot_prefix
+        + sensors_prefix
+        + "/xsens_integrated/imu/angular_velocity/z",
+        "angular_cmd": robot_prefix + chassis_prefix + "/cmd_vel/angular/z",
+        "angular_odom": robot_prefix
+        + localization_prefix
+        + "/ekf/odometry/local/twist/twist/angular/z",
+        "wheel_fl_velocity": robot_prefix
+        + chassis_prefix
+        + "/joint_states"
+        + robot_prefix
+        + "_front_left_wheel_joint/velocity",
+        "wheel_fl_current": robot_prefix
+        + chassis_prefix
+        + "/joint_states"
+        + robot_prefix
+        + "_front_left_wheel_joint/effort",
+        "wheel_fr_velocity": robot_prefix
+        + chassis_prefix
+        + "/joint_states"
+        + robot_prefix
+        + "_front_right_wheel_joint/velocity",
+        "wheel_fr_current": robot_prefix
+        + chassis_prefix
+        + "/joint_states"
+        + robot_prefix
+        + "_front_right_wheel_joint/effort",
+        "wheel_rl_velocity": robot_prefix
+        + chassis_prefix
+        + "/joint_states"
+        + robot_prefix
+        + "_back_left_wheel_joint/velocity",
+        "wheel_rl_current": robot_prefix
+        + chassis_prefix
+        + "/joint_states"
+        + robot_prefix
+        + "_back_left_wheel_joint/effort",
+        "wheel_rr_velocity": robot_prefix
+        + chassis_prefix
+        + "/joint_states"
+        + robot_prefix
+        + "_back_right_wheel_joint/velocity",
+        "wheel_rr_current": robot_prefix
+        + chassis_prefix
+        + "/joint_states"
+        + robot_prefix
+        + "_back_right_wheel_joint/effort",
+    }
+
+    args_stats = deepcopy(args)
+    args_stats.reload = False
+    if args.all:
+        plot_hills(args)
+        plot_hills_stats(args_stats)
+        plot_rotations(args)
+        plot_rotations_stats(args_stats)
+        plot_circles(args)
+        plot_circles_stats(args_stats)
+    else:
+        if args.hills:
+            plot_hills(args)
+        if args.hills_stats:
+            plot_hills_stats(args_stats)
+        if args.rotations:
+            plot_rotations(args)
+        if args.rotations_stats:
+            plot_rotations_stats(args_stats)
+        if args.circles:
+            plot_circles(args)
+        if args.circles_stats:
+            plot_circles_stats(args_stats)
+
+    if args.show:
+        plt.show()
