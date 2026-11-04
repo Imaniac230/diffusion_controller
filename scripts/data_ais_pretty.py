@@ -135,6 +135,7 @@ def plot(
     linestyle: str = "-",
     x_relative: bool = False,
     x_reference: Optional[np.ndarray] = None,
+    zorder: Optional[int] = None,
 ):
     if x_relative and x_reference is not None:
         assert len(x_reference) == len(xy), (
@@ -153,6 +154,7 @@ def plot(
             linestyle=linestyle,
             color=color,
             linewidth=linewidth,
+            zorder=zorder,
         )
 
 
@@ -1670,6 +1672,276 @@ def plot_circles_gps(args):
         plt.close()
 
 
+def plot_hills1(args, part: str, full: bool = True):
+    fontsize_scale: float = 1.3
+    linewidth_scale: float = 1.3
+    plot_scale: float = 2.0
+    fig, ax = plt.subplots(
+        3, 1, figsize=[sz * plot_scale for sz in plt.rcParams["figure.figsize"]]
+    )
+    for x in ax[1:]:
+        x.set_axis_off()
+
+    for tp, d_type in load_experiment(args.path + "/hill/", args.reload).items():
+        if tp not in hill_types:
+            continue
+        for pt, d in d_type.items():
+            if pt != part:
+                continue
+            cmd = {}
+            x_reference = {}
+            for n, pairs in get_data(
+                d, topic_names["linear_cmd"], pt, icr_correction
+            ).items():
+                if "agent_goal_dir" == n:
+                    continue
+                x_reference[n] = [x[0] for x, _ in pairs]
+                cmd[n] = extract_data(
+                    pairs,
+                    is_reference=True,
+                    tail_offsets=hill_offsets[tp][pt.replace(tp, "")],
+                )
+                xy = pairs if full else cmd[n][0]
+                plot(
+                    ax=ax[0],
+                    xy=xy,
+                    color=colors[n][1],
+                    label=controller_labels[controllers.index(n)] + " Goal",
+                    linewidth=linewidth * linewidth_scale,
+                    x_relative=x_relative if full else False,
+                    zorder=3,
+                )
+            for n, pairs in get_data(
+                d, topic_names["linear_odom"], pt, icr_correction
+            ).items():
+                if "agent_goal_dir" == n:
+                    continue
+                xy = (
+                    pairs
+                    if full
+                    else extract_data(
+                        pairs,
+                        is_reference=False,
+                        x_reference=cmd[n][1][0],
+                        x_range=cmd[n][1][1],
+                    )[0]
+                )
+                plot(
+                    ax=ax[0],
+                    xy=xy,
+                    color=colors[n][1],
+                    label=controller_labels[controllers.index(n)] + " EKF",
+                    linewidth=linewidth * linewidth_scale,
+                    linestyle="--",
+                    x_relative=x_relative if full else False,
+                    x_reference=x_reference[n] if full else None,
+                    zorder=1,
+                )
+            for n, pairs in get_data(
+                d, topic_names["linear_true"], pt, icr_correction
+            ).items():
+                if "agent_goal_dir" == n:
+                    continue
+                xy = (
+                    pairs
+                    if full
+                    else extract_data(
+                        pairs,
+                        is_reference=False,
+                        x_reference=cmd[n][1][0],
+                        x_range=cmd[n][1][1],
+                    )[0]
+                )
+                plot(
+                    ax=ax[0],
+                    xy=xy,
+                    color=colors[n][0],
+                    label=controller_labels[controllers.index(n)] + " GNSS",
+                    linewidth=linewidth * linewidth_scale,
+                    x_relative=x_relative if full else False,
+                    x_reference=x_reference[n] if full else None,
+                    zorder=2,
+                )
+
+    for x in ax.flat:
+        x.grid(True, which="both", axis="both")
+        x.minorticks_on()
+        x.tick_params(axis="x", labelsize=fontsize * fontsize_scale)
+        x.tick_params(axis="y", labelsize=fontsize * fontsize_scale)
+    ax[0].set_ylabel(r"$v_{x}$ [$\frac{m}{s}$]", fontsize=fontsize * fontsize_scale)
+    ax[0].set_xlabel("Time [s]", fontsize=fontsize * fontsize_scale)
+    leg = ax[0].legend(
+        # handlelength=0.5,
+        borderpad=0.05,
+        labelspacing=0.2,
+        fontsize=fontsize * fontsize_scale * 0.75,
+        columnspacing=0.2,
+        handletextpad=0.2,
+        # loc="upper center",
+        ncol=2,
+        # bbox_to_anchor=(0.5, 0.0),
+        # bbox_transform=fig.transFigure,
+    )
+    for leg_line in leg.get_lines():
+        leg_line.set_linewidth(linewidth * linewidth_scale * 1.25)
+    # ax[0].set_xlim([1.5, 18.0])
+    ax[0].set_xlim([1.0, 36.0])
+
+    figure_file = Path(args.path, "images", f"hills1_{part}.{file_format}")
+    fig.tight_layout()
+    fig.savefig(
+        fname=figure_file.as_posix(),
+        format=file_format,
+        bbox_inches="tight",
+        pad_inches=0.0,
+    )
+    logger.info(f"saved to: {figure_file}")
+    if not args.show:
+        plt.close()
+
+
+def plot_rotations_wheels1(args, part: str, full: bool = True):
+    fontsize_scale: float = 1.3
+    linewidth_scale: float = 1.3
+    plot_scale: float = 2.2
+    wheels: List[str] = ["fl", "fr", "rl", "rr"]
+    axes = {wheels[0]: (0, 0), wheels[1]: (0, 1), wheels[2]: (1, 0), wheels[3]: (1, 1)}
+    fig, ax = plt.subplots(
+        4, 2, figsize=[sz * plot_scale for sz in plt.rcParams["figure.figsize"]]
+    )
+    for x in itertools.chain(ax[2, :], ax[3, :]):
+        x.set_axis_off()
+    axt = np.empty_like(ax)
+    for i, x in np.ndenumerate(ax):
+        axt[i] = x.twinx()
+    for x in itertools.chain(axt[2, :], axt[3, :]):
+        x.set_axis_off()
+
+    for tp, d_type in load_experiment(args.path + "/rotation/", args.reload).items():
+        if tp not in rotation_types:
+            continue
+        for pt, d in d_type.items():
+            if pt != part:
+                continue
+            cmd = {}
+            x_reference = {}
+            for n, pairs in get_data(
+                d, topic_names["angular_cmd"], pt, icr_correction
+            ).items():
+                x_reference[n] = [x[0] for x, _ in pairs]
+                cmd[n] = extract_data(
+                    pairs,
+                    is_reference=True,
+                    tail_offsets=rotation_offsets[tp][pt.replace(tp, "")],
+                )
+                xy = pairs if full else cmd[n][0]
+                for wheel in wheels:
+                    plot(
+                        ax=axt[axes[wheel]],
+                        xy=xy,
+                        color=colors[n][1],
+                        label="Goal",
+                        linewidth=linewidth * linewidth_scale,
+                        x_relative=x_relative if full else False,
+                        zorder=2,
+                    )
+            for wheel in wheels:
+                for n, pairs in get_data(
+                    d, topic_names[f"wheel_{wheel}_velocity"], pt, icr_correction
+                ).items():
+                    xy = (
+                        pairs
+                        if full
+                        else extract_data(
+                            pairs,
+                            is_reference=False,
+                            x_reference=cmd[n][1][0],
+                            x_range=cmd[n][1][1],
+                        )[0]
+                    )
+                    plot(
+                        ax=ax[axes[wheel]],
+                        xy=xy,
+                        color=colors[n][0],
+                        label=controller_labels[controllers.index(n)],
+                        linewidth=linewidth * linewidth_scale,
+                        x_relative=x_relative if full else False,
+                        x_reference=x_reference[n] if full else None,
+                        zorder=1,
+                    )
+
+    for x in ax.flat:
+        x.grid(True, which="both", axis="both")
+        x.minorticks_on()
+        x.tick_params(axis="x", labelsize=fontsize * fontsize_scale)
+        x.tick_params(axis="y", labelsize=fontsize * fontsize_scale)
+
+    ax[axes[wheels[0]]].set_title(
+        "Front Left Wheel", fontsize=fontsize * fontsize_scale
+    )
+    ax[axes[wheels[1]]].set_title(
+        "Front Right Wheel", fontsize=fontsize * fontsize_scale
+    )
+    ax[axes[wheels[2]]].set_title("Rear Left Wheel", fontsize=fontsize * fontsize_scale)
+    ax[axes[wheels[3]]].set_title(
+        "Rear Right Wheel", fontsize=fontsize * fontsize_scale
+    )
+    ax[axes[wheels[0]]].set_ylabel(
+        r"$\omega$ [$\frac{rad}{s}$]", fontsize=fontsize * fontsize_scale
+    )
+    ax[axes[wheels[2]]].set_ylabel(
+        r"$\omega$ [$\frac{rad}{s}$]", fontsize=fontsize * fontsize_scale
+    )
+    ax[axes[wheels[2]]].set_xlabel("Time [s]", fontsize=fontsize * fontsize_scale)
+    ax[axes[wheels[3]]].set_xlabel("Time [s]", fontsize=fontsize * fontsize_scale)
+
+    for x in axt.flat:
+        x.grid(False)
+        x.tick_params(axis="x", labelsize=fontsize * fontsize_scale)
+        x.tick_params(axis="y", labelsize=fontsize * fontsize_scale)
+    axt[axes[wheels[0]]].invert_yaxis()
+    axt[axes[wheels[2]]].invert_yaxis()
+    axt[axes[wheels[1]]].set_ylabel(
+        r"$\omega_{z}$ [$\frac{rad}{s}$]", fontsize=fontsize * fontsize_scale
+    )
+    axt[axes[wheels[3]]].set_ylabel(
+        r"$\omega_{z}$ [$\frac{rad}{s}$]", fontsize=fontsize * fontsize_scale
+    )
+
+    leg = ax[axes[wheels[0]]].legend(
+        axt[axes[wheels[0]]].get_legend_handles_labels()[0]
+        + ax[axes[wheels[0]]].get_legend_handles_labels()[0],
+        axt[axes[wheels[0]]].get_legend_handles_labels()[1]
+        + ax[axes[wheels[0]]].get_legend_handles_labels()[1],
+        handlelength=1.0,
+        borderpad=0.05,
+        labelspacing=0.2,
+        fontsize=fontsize * fontsize_scale * 0.75,
+        columnspacing=0.2,
+        handletextpad=0.2,
+        loc="lower center",
+        ncol=2,
+        bbox_to_anchor=(0.47, 0.0),
+        # bbox_transform=fig.transFigure,
+    )
+    for leg_line in leg.get_lines():
+        leg_line.set_linewidth(linewidth * linewidth_scale * 1.5)
+    for wheel in wheels:
+        ax[axes[wheel]].set_xlim([1.0, 23.0])
+
+    figure_file = Path(args.path, "images", f"rotations_{part}_wheels1.{file_format}")
+    fig.tight_layout()
+    fig.savefig(
+        fname=figure_file.as_posix(),
+        format=file_format,
+        bbox_inches="tight",
+        pad_inches=0.0,
+    )
+    logger.info(f"saved to: {figure_file}")
+    if not args.show:
+        plt.close()
+
+
 if __name__ == "__main__":
     import argparse
 
@@ -1678,6 +1950,7 @@ if __name__ == "__main__":
     parser.add_argument("--reload", action="store_true", default=False)
     parser.add_argument("--show", action="store_true", default=False)
     parser.add_argument("--hills", action="store_true", default=False)
+    parser.add_argument("--hills1", action="store_true", default=False)
     parser.add_argument("--rotations", action="store_true", default=False)
     parser.add_argument("--circles", action="store_true", default=False)
     parser.add_argument("--hills-stats", action="store_true", default=False)
@@ -1685,6 +1958,7 @@ if __name__ == "__main__":
     parser.add_argument("--circles-stats", action="store_true", default=False)
     parser.add_argument("--hills-wheels", action="store_true", default=False)
     parser.add_argument("--rotations-wheels", action="store_true", default=False)
+    parser.add_argument("--rotations-wheels1", action="store_true", default=False)
     parser.add_argument("--circles-wheels", action="store_true", default=False)
     parser.add_argument("--hills-gps", action="store_true", default=False)
     parser.add_argument("--rotations-gps", action="store_true", default=False)
@@ -1906,12 +2180,14 @@ if __name__ == "__main__":
     args_stats.reload = False
     if args.all:
         plot_hills(args)
+        plot_hills1(args, hill_types[1] + hill_parts[0], full=True)
         plot_hills_stats(args_stats)
         plot_hills_wheels(args_stats)
         plot_hills_gps(args_stats)
         plot_rotations(args)
         plot_rotations_stats(args_stats)
         plot_rotations_wheels(args_stats)
+        plot_rotations_wheels1(args, rotation_types[3] + rotation_parts[0], full=True)
         plot_rotations_gps(args_stats)
         plot_circles(args)
         plot_circles_stats(args_stats)
@@ -1920,6 +2196,8 @@ if __name__ == "__main__":
     else:
         if args.hills:
             plot_hills(args)
+        if args.hills1:
+            plot_hills1(args_stats, hill_types[1] + hill_parts[0], full=True)
         if args.hills_stats:
             plot_hills_stats(args_stats)
         if args.hills_wheels:
@@ -1932,6 +2210,10 @@ if __name__ == "__main__":
             plot_rotations_stats(args_stats)
         if args.rotations_wheels:
             plot_rotations_wheels(args_stats)
+        if args.rotations_wheels1:
+            plot_rotations_wheels1(
+                args_stats, rotation_types[3] + rotation_parts[0], full=True
+            )
         if args.rotations_gps:
             plot_rotations_gps(args_stats)
         if args.circles:
