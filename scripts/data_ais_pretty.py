@@ -881,12 +881,9 @@ def plot_circles_stats(args):
     ax_linear, ax_angular = 0, 1
     fig, ax = plt.subplots(
         2,
-        len(circle_types) + 1,  # FIXME(circle-types): we currently have only one type
+        len(circle_types),
         figsize=[sz * plot_scale for sz in plt.rcParams["figure.figsize"]],
     )
-    # FIXME(circle-types): we currently have only one type
-    for x in [ax[0, 1], ax[1, 1]]:
-        x.set_axis_off()
 
     for tp, d_type in load_experiment(args.path + "/circle/", args.reload).items():
         if tp not in circle_types:
@@ -1592,7 +1589,7 @@ def plot_rotations_gps(args):
 
 
 def plot_circles_gps(args):
-    plot_scale: float = 1.0
+    plot_scale: float = 4.0
     axes = {
         circle_parts[0]: (0, 0),
         circle_parts[1]: (0, 1),
@@ -1604,7 +1601,7 @@ def plot_circles_gps(args):
         f, a = plt.subplots(
             2,
             2,
-            subplot_kw={"projection": "3d"},
+            # subplot_kw={"projection": "3d"},
             figsize=[sz * plot_scale for sz in plt.rcParams["figure.figsize"]],
         )
         fig.append(f)
@@ -1639,9 +1636,16 @@ def plot_circles_gps(args):
                     ax[circle_types.index(tp)][axes[pt.replace(tp, "")]].plot(
                         gps[f"{controller}_x"][0][i][1],
                         gps[f"{controller}_y"][0][i][1],
-                        gps[f"{controller}_z"][0][i][1],
+                        # gps[f"{controller}_z"][0][i][1],
                         color=colors[controller][0],
                     )
+            xlim = ax[circle_types.index(tp)][axes[pt.replace(tp, "")]].get_xlim()
+            ylim = ax[circle_types.index(tp)][axes[pt.replace(tp, "")]].get_ylim()
+            an = np.linspace(0, 2 * np.pi, 100)
+            x, y = 0.5 * np.cos(an), 0.5 * np.sin(an)
+            x += xlim[0] + 0.5 * (xlim[1] - xlim[0])
+            y += ylim[0] + 0.5 * (ylim[1] - ylim[0])
+            ax[circle_types.index(tp)][axes[pt.replace(tp, "")]].plot(x, y, color="k")
 
         fig[circle_types.index(tp)].suptitle(tp)
 
@@ -1649,24 +1653,26 @@ def plot_circles_gps(args):
         x.grid(True, which="both", axis="both")
         x.minorticks_on()
         x.legend()
+        x.set_aspect("equal", "box")
+        # x.axis("equal")
 
     for x in ax:
         x[axes[circle_parts[0]]].set_title("Clockwise Forward")
         x[axes[circle_parts[0]]].set_xlabel("X")
         x[axes[circle_parts[0]]].set_ylabel("Y")
-        x[axes[circle_parts[0]]].set_zlabel("Z")
+        # x[axes[circle_parts[0]]].set_zlabel("Z")
         x[axes[circle_parts[1]]].set_title("Clockwise Backward")
         x[axes[circle_parts[1]]].set_xlabel("X")
         x[axes[circle_parts[1]]].set_ylabel("Y")
-        x[axes[circle_parts[1]]].set_zlabel("Z")
+        # x[axes[circle_parts[1]]].set_zlabel("Z")
         x[axes[circle_parts[2]]].set_title("Counter-Clockwise Forward")
         x[axes[circle_parts[2]]].set_xlabel("X")
         x[axes[circle_parts[2]]].set_ylabel("Y")
-        x[axes[circle_parts[2]]].set_zlabel("Z")
+        # x[axes[circle_parts[2]]].set_zlabel("Z")
         x[axes[circle_parts[3]]].set_title("Counter-Clockwise Backward")
         x[axes[circle_parts[3]]].set_xlabel("X")
         x[axes[circle_parts[3]]].set_ylabel("Y")
-        x[axes[circle_parts[3]]].set_zlabel("Z")
+        # x[axes[circle_parts[3]]].set_zlabel("Z")
 
     if not args.show:
         plt.close()
@@ -1942,6 +1948,322 @@ def plot_rotations_wheels1(args, part: str, full: bool = True):
         plt.close()
 
 
+def plot_circles_stats_merged(args):
+    fontsize_scale: float = 1.1
+    linewidth_scale: float = 1.3
+    plot_scale: float = 1.2
+    fig, ax = plt.subplots(
+        1,
+        len(circle_types),
+        figsize=[sz * plot_scale for sz in plt.rcParams["figure.figsize"]],
+    )
+
+    for tp, d_type in load_experiment(args.path + "/circle/", args.reload).items():
+        if tp not in circle_types:
+            continue
+        diffs_linear, diffs_angular = {}, {}
+        for pt, d in d_type.items():
+            if pt.replace(tp, "") not in circle_parts:
+                continue
+            cmd_linear, actual_linear = {}, {}
+            cmd_angular, actual_angular = {}, {}
+            if int(os.getenv("DEBUG", "0")) == 2:
+                plt.figure(f"debug_{pt}")
+            for n, pairs in get_data(
+                d, topic_names["linear_cmd"], pt, icr_correction
+            ).items():
+                cmd_linear[n] = extract_data(
+                    pairs,
+                    is_reference=True,
+                    tail_offsets=circle_offsets[tp][pt.replace(tp, "")],
+                )
+            for n, pairs in get_data(
+                d, topic_names["linear_true"], pt, icr_correction
+            ).items():
+                actual_linear[n] = extract_data(
+                    pairs,
+                    is_reference=False,
+                    x_reference=cmd_linear[n][1][0],
+                    x_range=cmd_linear[n][1][1],
+                )
+            diff = {
+                pt.replace(tp, ""): {
+                    algo: np.mean(
+                        process_data(
+                            cmd_linear[algo][0],
+                            actual_linear[algo][0],
+                            interpolation,
+                            pt.replace("_cw", ""),
+                        ),
+                        axis=-1,
+                        keepdims=True,
+                    )
+                    for algo in controllers
+                }
+            }
+            if tp in diffs_linear:
+                diffs_linear[tp].update(diff)
+            else:
+                diffs_linear[tp] = diff
+            for n, pairs in get_data(
+                d, topic_names["angular_cmd"], pt, icr_correction
+            ).items():
+                cmd_angular[n] = extract_data(
+                    pairs,
+                    is_reference=True,
+                    tail_offsets=circle_offsets[tp][pt.replace(tp, "")],
+                )
+            for n, pairs in get_data(
+                d, topic_names["angular_true"], pt, icr_correction
+            ).items():
+                actual_angular[n] = extract_data(
+                    pairs,
+                    is_reference=False,
+                    x_reference=cmd_angular[n][1][0],
+                    x_range=cmd_angular[n][1][1],
+                )
+            diff = {
+                pt.replace(tp, ""): {
+                    algo: np.mean(
+                        process_data(
+                            cmd_angular[algo][0],
+                            actual_angular[algo][0],
+                            interpolation,
+                            pt.replace("_backward", ""),
+                        ),
+                        axis=-1,
+                        keepdims=True,
+                    )
+                    for algo in controllers
+                }
+            }
+            if tp in diffs_angular:
+                diffs_angular[tp].update(diff)
+            else:
+                diffs_angular[tp] = diff
+
+        for direction, xtick in zip(circle_parts, circle_part_positions):
+            if (direction in diffs_linear[tp]) and (direction in diffs_angular[tp]):
+                for controller in controllers:
+                    y_lin = diffs_linear[tp][direction][controller]
+                    y_ang = diffs_angular[tp][direction][controller]
+                    # works out the same way also if we scale both by the max cmd
+                    circle_radius: float = 0.5
+                    y = np.sqrt((y_lin**2) + ((circle_radius * y_ang) ** 2))
+                    x = xtick + algo_offsets[controller]
+                    ax[circle_types.index(tp)].plot(
+                        [x, x],
+                        y,
+                        marker="",
+                        color=colors[controller][0],
+                        linestyle=":",
+                        linewidth=linewidth * linewidth_scale,
+                    )
+                    ax[circle_types.index(tp)].scatter(
+                        x,
+                        y[0],
+                        marker=stats_marker[0],
+                        color=colors[controller][0],
+                        s=stats_markersize[0],
+                        linewidths=stats_markerwidth[0],
+                    )
+                    ax[circle_types.index(tp)].scatter(
+                        x,
+                        y[1],
+                        marker=stats_marker[1],
+                        color=colors[controller][0],
+                        s=stats_markersize[1],
+                        linewidths=stats_markerwidth[1],
+                    )
+        ax[circle_types.index(tp)].set_title(
+            circle_names[circle_types.index(tp)], fontsize=fontsize * fontsize_scale
+        )
+
+    fig.suptitle("Circles", fontsize=fontsize * fontsize_scale)
+    for x in ax.flat:
+        x.grid(True, which="both", axis="y")
+        x.grid(True, which="major", axis="x")
+        x.minorticks_on()
+        x.tick_params(axis="x", labelsize=fontsize * fontsize_scale)
+        x.tick_params(axis="y", labelsize=fontsize * fontsize_scale)
+        x.set_xticks(circle_part_positions[: len(circle_labels)])
+        x.set_xticklabels(circle_labels)
+        # x.set_ylim([0.2, 0.55])
+    ax[0].set_ylabel(
+        r"$\|(v_{x},\omega_{z})\|_2$ Absolute Error", fontsize=fontsize * fontsize_scale
+    )
+    legend = [
+        Line2D(
+            [0],
+            [0],
+            marker="o",
+            color=colors[controller][0],
+            linestyle="",
+            label=controller_labels[controllers.index(controller)],
+        )
+        for controller in controllers
+    ]
+    legend += [
+        Line2D(
+            [0],
+            [0],
+            marker=marker,
+            color="gray",
+            linestyle="",
+            markeredgewidth=stats_markerwidth[stats_marker.index(marker)],
+            markersize=10,
+            label=stats_marker_labels[stats_marker.index(marker)],
+        )
+        for marker in stats_marker
+    ]
+    ax[-1].legend(
+        handles=legend,
+        handlelength=0.5,
+        borderpad=0.05,
+        labelspacing=0.2,
+        fontsize=fontsize * fontsize_scale * 0.75,
+        columnspacing=0.2,
+        handletextpad=0.2,
+        # loc="upper center",
+        # ncol=1,
+        # bbox_to_anchor=(0.5, 0.0),
+        # bbox_transform=fig.transFigure,
+    )
+
+    figure_file = Path(args.path, "images", f"circles_stats_merged.{file_format}")
+    fig.tight_layout()
+    fig.savefig(
+        fname=figure_file.as_posix(),
+        format=file_format,
+        bbox_inches="tight",
+        pad_inches=0.0,
+    )
+    logger.info(f"saved to: {figure_file}")
+    if not args.show:
+        plt.close()
+
+
+def plot_circles_gps1(args, part: str, idx: int):
+    fontsize_scale: float = 1.0
+    linewidth_scale: float = 1.0
+    plot_scale: float = 1.2
+    fig = plt.figure(figsize=[sz * plot_scale for sz in plt.rcParams["figure.figsize"]])
+    ax3 = fig.add_subplot(2, 2, 1, projection="3d")
+    ax2 = fig.add_subplot(2, 2, 2)
+
+    for tp, d_type in load_experiment(args.path + "/circle/", args.reload).items():
+        if tp not in circle_types:
+            continue
+        for pt, d in d_type.items():
+            if pt != part:
+                continue
+            cmd = {}
+            gps = {}
+            for n, pairs in get_data(
+                d, topic_names["linear_cmd"], pt, icr_correction
+            ).items():
+                cmd[n] = extract_data(
+                    pairs,
+                    is_reference=True,
+                    tail_offsets=circle_offsets[tp][pt.replace(tp, "")],
+                )
+            for coor in ["x", "y", "z"]:
+                for n, pairs in get_data(
+                    d, topic_names[f"gps_odom_{coor}"], pt, icr_correction
+                ).items():
+                    gps[n + "_" + coor] = extract_data(
+                        pairs,
+                        is_reference=False,
+                        x_reference=cmd[n][1][0],
+                        x_range=cmd[n][1][1],
+                    )
+            for controller in controllers:
+                for i in range(len(gps[f"{controller}_x"][0])):
+                    if i == idx:
+                        ax3.plot(
+                            gps[f"{controller}_x"][0][i][1],
+                            gps[f"{controller}_y"][0][i][1],
+                            gps[f"{controller}_z"][0][i][1],
+                            color=colors[controller][0],
+                            label=controller_labels[controllers.index(controller)]
+                            + " GNSS",
+                            linewidth=linewidth * linewidth_scale,
+                        )
+                        ax2.plot(
+                            gps[f"{controller}_x"][0][i][1],
+                            gps[f"{controller}_y"][0][i][1],
+                            color=colors[controller][0],
+                            label=controller_labels[controllers.index(controller)]
+                            + " GNSS",
+                            linewidth=linewidth * linewidth_scale,
+                        )
+            ang = np.linspace(0, 2 * np.pi, 100)
+            xx, yy = 0.5 * np.cos(ang), 0.5 * np.sin(ang)
+            xlim, ylim, zlim = ax3.get_xlim(), ax3.get_ylim(), ax3.get_zlim()
+            xx += xlim[1] - 0.8
+            yy += ylim[0] + 0.9
+            zz = zlim[0]
+            ax3.plot(
+                xx,
+                yy,
+                zz,
+                color="k",
+                label="Reference",
+                linewidth=linewidth * linewidth_scale,
+            )
+            ax2.plot(
+                xx,
+                yy,
+                color="k",
+                label="Reference",
+                linewidth=linewidth * linewidth_scale,
+            )
+
+        fig.suptitle("Clockwise Forward", fontsize=fontsize * fontsize_scale)
+
+    for x in [ax3, ax2]:
+        x.grid(True, which="both", axis="both")
+        x.minorticks_on()
+        x.set_aspect("equal", "box")
+        x.tick_params(axis="x", labelsize=fontsize * fontsize_scale)
+        x.tick_params(axis="y", labelsize=fontsize * fontsize_scale)
+    ax3.tick_params(axis="z", labelsize=fontsize * fontsize_scale)
+    ax2.set_xlabel("X [m]", fontsize=fontsize * fontsize_scale)
+    ax2.set_ylabel("Y [m]", fontsize=fontsize * fontsize_scale)
+    ax3.set_zlabel("Z [m]", fontsize=fontsize * fontsize_scale)
+    ax3.view_init(elev=10, azim=-50, roll=0)
+
+    leg = ax3.legend(
+        handlelength=1.0,
+        borderpad=0.05,
+        labelspacing=0.2,
+        fontsize=fontsize * fontsize_scale * 0.75,
+        columnspacing=0.2,
+        handletextpad=0.2,
+        # loc="upper center",
+        # ncol=1,
+        # bbox_to_anchor=(0.5, 0.0),
+        # bbox_transform=fig.transFigure,
+    )
+    for leg_line in leg.get_lines():
+        leg_line.set_linewidth(linewidth * linewidth_scale * 1.5)
+
+    figure_file = Path(args.path, "images", f"circles_gps1.{file_format}")
+    fig.tight_layout()
+    fig.savefig(
+        fname=figure_file.as_posix(),
+        format=file_format,
+        bbox_inches="tight",
+        pad_inches=0.0,
+    )
+    logger.info(f"saved to: {figure_file}")
+    if not args.show:
+        plt.close()
+
+    if not args.show:
+        plt.close()
+
+
 if __name__ == "__main__":
     import argparse
 
@@ -1956,6 +2278,7 @@ if __name__ == "__main__":
     parser.add_argument("--hills-stats", action="store_true", default=False)
     parser.add_argument("--rotations-stats", action="store_true", default=False)
     parser.add_argument("--circles-stats", action="store_true", default=False)
+    parser.add_argument("--circles-stats-merged", action="store_true", default=False)
     parser.add_argument("--hills-wheels", action="store_true", default=False)
     parser.add_argument("--rotations-wheels", action="store_true", default=False)
     parser.add_argument("--rotations-wheels1", action="store_true", default=False)
@@ -1963,6 +2286,7 @@ if __name__ == "__main__":
     parser.add_argument("--hills-gps", action="store_true", default=False)
     parser.add_argument("--rotations-gps", action="store_true", default=False)
     parser.add_argument("--circles-gps", action="store_true", default=False)
+    parser.add_argument("--circles-gps1", action="store_true", default=False)
     parser.add_argument("--all", action="store_true", default=False)
     args = parser.parse_args()
 
@@ -1980,7 +2304,7 @@ if __name__ == "__main__":
         "small_grass_gradual",
         # "medium_grass",
     ]
-    circle_types: List[str] = ["circle_inclined"]
+    circle_types: List[str] = ["circle_inclined", "circle_small_grass"]
     hill_parts: List[str] = [
         "_forward",
         "_backward",
@@ -2047,7 +2371,7 @@ if __name__ == "__main__":
         "Grass/Soil",
         "Grass/Soil*",
     ]
-    circle_names: List[str] = ["Inclined on Hill"]
+    circle_names: List[str] = ["Inclined on Hill", "Level on Grass/Soil"]
 
     # (2.0, 0.7)
     hill_offsets = {
@@ -2110,7 +2434,13 @@ if __name__ == "__main__":
             circle_parts[1]: (1.6, 0.1),
             circle_parts[2]: (2.5, 0.1),
             circle_parts[3]: (2.5, 0.1),
-        }
+        },
+        circle_types[1]: {
+            circle_parts[0]: (0.0, 0.0),
+            circle_parts[1]: (0.0, 0.0),
+            circle_parts[2]: (0.0, 0.0),
+            circle_parts[3]: (0.0, 0.0),
+        },
     }
 
     robot_prefix: str = "/orpheusxr_1"
@@ -2191,8 +2521,10 @@ if __name__ == "__main__":
         plot_rotations_gps(args_stats)
         plot_circles(args)
         plot_circles_stats(args_stats)
+        plot_circles_stats_merged(args_stats)
         plot_circles_wheels(args_stats)
         plot_circles_gps(args_stats)
+        plot_circles_gps1(args_stats, circle_types[0] + circle_parts[0], 0)
     else:
         if args.hills:
             plot_hills(args)
@@ -2220,10 +2552,14 @@ if __name__ == "__main__":
             plot_circles(args)
         if args.circles_stats:
             plot_circles_stats(args_stats)
+        if args.circles_stats_merged:
+            plot_circles_stats_merged(args_stats)
         if args.circles_wheels:
             plot_circles_wheels(args_stats)
         if args.circles_gps:
             plot_circles_gps(args_stats)
+        if args.circles_gps1:
+            plot_circles_gps1(args_stats, circle_types[0] + circle_parts[0], 0)
 
     if args.show:
         plt.show()
