@@ -7,7 +7,6 @@ from pathlib import Path
 from typing import List, Tuple, Optional
 from copy import deepcopy
 import numpy as np
-import seaborn as sns
 
 from diffusion_controller import force_pip_installed_matplotlib
 
@@ -17,6 +16,7 @@ import matplotlib.pyplot as plt  # noqa: E402
 from matplotlib.ticker import EngFormatter  # noqa: E402
 from matplotlib.patches import Rectangle  # noqa: E402
 from mpl_toolkits.axes_grid1.inset_locator import inset_axes  # noqa: E402
+import seaborn as sns
 
 
 sns.set_theme()

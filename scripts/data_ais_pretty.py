@@ -15,6 +15,7 @@ force_pip_installed_matplotlib()
 
 import matplotlib.pyplot as plt
 from matplotlib.lines import Line2D
+from matplotlib.ticker import MaxNLocator
 import seaborn as sns
 
 sns.set_theme()
@@ -35,6 +36,12 @@ def should_ignore(
     if file_name == "floor_ccw_kinematics_3.csv":
         return True
     if file_name == "floor_cw_kinematics_3.csv":
+        return True
+    if file_name == "autonomy_c_22.csv":
+        return True
+    if file_name == "autonomy_c_222.csv":
+        return True
+    if file_name == "autonomy_c_2222.csv":
         return True
     return False
 
@@ -58,7 +65,11 @@ def parse_experiment(root_path: str, data_file: str):
                 assert d.shape[1] == len(topic_names)
                 if int(os.getenv("DEBUG", "0")) == 1:
                     logger.info(f"{file_name}: {d.shape}")
-                if ("dtdiffpg5xg" in file_name) or ("dtdiffpgxg" in file_name):
+                if (
+                    ("dtdiffpg5xg" in file_name)
+                    or ("dtdiffpgxg" in file_name)
+                    or ("autonomy" in file_name)
+                ):
                     data[type_path][part_path][controllers[0]].append((topic_names, d))
                 elif "dtdiffpg6xgd" in file_name:
                     data[type_path][part_path][controllers[1]].append((topic_names, d))
@@ -1171,9 +1182,10 @@ def plot_hills_wheels(args):
             for controller, e in energy.items():
                 for wheel in ["fl", "fr", "rl", "rr"]:
                     e_wheel = []
-                    for i in range(len(current[controller + wheel])):
-                        xc, yc = current[controller + wheel][i]
-                        xv, yv = velocity[controller + wheel][i]
+                    for c, v in zip(
+                        current[controller + wheel], velocity[controller + wheel]
+                    ):
+                        (xc, yc), (xv, yv) = c, v
                         power = (K_t_motor * yc * yv) + (1.5 * (yc**2) * R_motor)
                         e_wheel.append(np.trapezoid(power, x=xc))
                     e.append(np.mean(e_wheel))
@@ -1283,9 +1295,10 @@ def plot_rotations_wheels(args):
             for controller, e in energy.items():
                 for wheel in ["fl", "fr", "rl", "rr"]:
                     e_wheel = []
-                    for i in range(len(current[controller + wheel])):
-                        xc, yc = current[controller + wheel][i]
-                        xv, yv = velocity[controller + wheel][i]
+                    for c, v in zip(
+                        current[controller + wheel], velocity[controller + wheel]
+                    ):
+                        (xc, yc), (xv, yv) = c, v
                         power = (K_t_motor * yc * yv) + (1.5 * (yc**2) * R_motor)
                         e_wheel.append(np.trapezoid(power, x=xc))
                     e.append(np.mean(e_wheel))
@@ -1393,9 +1406,10 @@ def plot_circles_wheels(args):
             for controller, e in energy.items():
                 for wheel in ["fl", "fr", "rl", "rr"]:
                     e_wheel = []
-                    for i in range(len(current[controller + wheel])):
-                        xc, yc = current[controller + wheel][i]
-                        xv, yv = velocity[controller + wheel][i]
+                    for c, v in zip(
+                        current[controller + wheel], velocity[controller + wheel]
+                    ):
+                        (xc, yc), (xv, yv) = c, v
                         power = (K_t_motor * yc * yv) + (1.5 * (yc**2) * R_motor)
                         e_wheel.append(np.trapezoid(power, x=xc))
                     e.append(np.mean(e_wheel))
@@ -1482,12 +1496,13 @@ def plot_hills_gps(args):
                         x_range=cmd[n][1][1],
                     )
             for controller in controllers:
-                for i in range(len(gps[f"{controller}_x"][0])):
+                for x, y, z in zip(
+                    gps[f"{controller}_x"][0],
+                    gps[f"{controller}_y"][0],
+                    gps[f"{controller}_z"][0],
+                ):
                     ax[hill_types.index(tp)][axes[pt.replace(tp, "")]].plot(
-                        gps[f"{controller}_x"][0][i][1],
-                        gps[f"{controller}_y"][0][i][1],
-                        gps[f"{controller}_z"][0][i][1],
-                        color=colors[controller][0],
+                        x[1], y[1], z[1], color=colors[controller][0]
                     )
 
         fig[hill_types.index(tp)].suptitle(tp)
@@ -1499,22 +1514,22 @@ def plot_hills_gps(args):
 
     for x in ax:
         x[axes[hill_parts[0]]].set_title("Forward Up")
-        x[axes[hill_parts[0]]].set_xlabel("X")
-        x[axes[hill_parts[0]]].set_ylabel("Y")
-        x[axes[hill_parts[0]]].set_zlabel("Z")
+        x[axes[hill_parts[0]]].set_xlabel("X (East) [m]")
+        x[axes[hill_parts[0]]].set_ylabel("Y (North) [m]")
+        x[axes[hill_parts[0]]].set_zlabel("Z (Up) [m]")
         x[axes[hill_parts[1]]].set_title("Backward Up")
-        x[axes[hill_parts[1]]].set_xlabel("X")
-        x[axes[hill_parts[1]]].set_ylabel("Y")
-        x[axes[hill_parts[1]]].set_zlabel("Z")
+        x[axes[hill_parts[1]]].set_xlabel("X (East) [m]")
+        x[axes[hill_parts[1]]].set_ylabel("Y (North) [m]")
+        x[axes[hill_parts[1]]].set_zlabel("Z (Up) [m]")
         x[axes[hill_parts[2]]].set_title("Forward Down")
         x[axes[hill_parts[2]]].set_xlabel("Time [s]")
-        x[axes[hill_parts[2]]].set_xlabel("X")
-        x[axes[hill_parts[2]]].set_ylabel("Y")
-        x[axes[hill_parts[2]]].set_zlabel("Z")
+        x[axes[hill_parts[2]]].set_xlabel("X (East) [m]")
+        x[axes[hill_parts[2]]].set_ylabel("Y (North) [m]")
+        x[axes[hill_parts[2]]].set_zlabel("Z (Up) [m]")
         x[axes[hill_parts[3]]].set_title("Backward Down")
-        x[axes[hill_parts[3]]].set_xlabel("X")
-        x[axes[hill_parts[3]]].set_ylabel("Y")
-        x[axes[hill_parts[3]]].set_zlabel("Z")
+        x[axes[hill_parts[3]]].set_xlabel("X (East) [m]")
+        x[axes[hill_parts[3]]].set_ylabel("Y (North) [m]")
+        x[axes[hill_parts[3]]].set_zlabel("Z (Up) [m]")
 
     if not args.show:
         plt.close()
@@ -1559,12 +1574,13 @@ def plot_rotations_gps(args):
                         x_range=cmd[n][1][1],
                     )
             for controller in controllers:
-                for i in range(len(gps[f"{controller}_x"][0])):
+                for x, y, z in zip(
+                    gps[f"{controller}_x"][0],
+                    gps[f"{controller}_y"][0],
+                    gps[f"{controller}_z"][0],
+                ):
                     ax[rotation_types.index(tp)][axes[pt.replace(tp, "")]].plot(
-                        gps[f"{controller}_x"][0][i][1],
-                        gps[f"{controller}_y"][0][i][1],
-                        gps[f"{controller}_z"][0][i][1],
-                        color=colors[controller][0],
+                        x[1], y[1], z[1], color=colors[controller][0]
                     )
 
         fig[rotation_types.index(tp)].suptitle(tp)
@@ -1576,13 +1592,13 @@ def plot_rotations_gps(args):
 
     for x in ax:
         x[axes[rotation_parts[0]]].set_title("Clockwise")
-        x[axes[rotation_parts[0]]].set_xlabel("X")
-        x[axes[rotation_parts[0]]].set_ylabel("Y")
-        x[axes[rotation_parts[0]]].set_zlabel("Z")
+        x[axes[rotation_parts[0]]].set_xlabel("X (East) [m]")
+        x[axes[rotation_parts[0]]].set_ylabel("Y (North) [m]")
+        x[axes[rotation_parts[0]]].set_zlabel("Z (Up) [m]")
         x[axes[rotation_parts[1]]].set_title("Counter-Clockwise")
-        x[axes[rotation_parts[1]]].set_xlabel("X")
-        x[axes[rotation_parts[1]]].set_ylabel("Y")
-        x[axes[rotation_parts[1]]].set_zlabel("Z")
+        x[axes[rotation_parts[1]]].set_xlabel("X (East) [m]")
+        x[axes[rotation_parts[1]]].set_ylabel("Y (North) [m]")
+        x[axes[rotation_parts[1]]].set_zlabel("Z (Up) [m]")
 
     if not args.show:
         plt.close()
@@ -1632,12 +1648,16 @@ def plot_circles_gps(args):
                         x_range=cmd[n][1][1],
                     )
             for controller in controllers:
-                for i in range(len(gps[f"{controller}_x"][0])):
+                for x, y, z in zip(
+                    gps[f"{controller}_x"][0],
+                    gps[f"{controller}_y"][0],
+                    gps[f"{controller}_z"][0],
+                ):
+                    # ax[circle_types.index(tp)][axes[pt.replace(tp, "")]].plot(
+                    #     x[1], y[1], z[1], color=colors[controller][0]
+                    # )
                     ax[circle_types.index(tp)][axes[pt.replace(tp, "")]].plot(
-                        gps[f"{controller}_x"][0][i][1],
-                        gps[f"{controller}_y"][0][i][1],
-                        # gps[f"{controller}_z"][0][i][1],
-                        color=colors[controller][0],
+                        x[1], y[1], color=colors[controller][0]
                     )
             xlim = ax[circle_types.index(tp)][axes[pt.replace(tp, "")]].get_xlim()
             ylim = ax[circle_types.index(tp)][axes[pt.replace(tp, "")]].get_ylim()
@@ -1658,21 +1678,21 @@ def plot_circles_gps(args):
 
     for x in ax:
         x[axes[circle_parts[0]]].set_title("Clockwise Forward")
-        x[axes[circle_parts[0]]].set_xlabel("X")
-        x[axes[circle_parts[0]]].set_ylabel("Y")
-        # x[axes[circle_parts[0]]].set_zlabel("Z")
+        x[axes[circle_parts[0]]].set_xlabel("X (East) [m]")
+        x[axes[circle_parts[0]]].set_ylabel("Y (North) [m]")
+        # x[axes[circle_parts[0]]].set_zlabel("Z (Up) [m]")
         x[axes[circle_parts[1]]].set_title("Clockwise Backward")
-        x[axes[circle_parts[1]]].set_xlabel("X")
-        x[axes[circle_parts[1]]].set_ylabel("Y")
-        # x[axes[circle_parts[1]]].set_zlabel("Z")
+        x[axes[circle_parts[1]]].set_xlabel("X (East) [m]")
+        x[axes[circle_parts[1]]].set_ylabel("Y (North) [m]")
+        # x[axes[circle_parts[1]]].set_zlabel("Z (Up) [m]")
         x[axes[circle_parts[2]]].set_title("Counter-Clockwise Forward")
-        x[axes[circle_parts[2]]].set_xlabel("X")
-        x[axes[circle_parts[2]]].set_ylabel("Y")
-        # x[axes[circle_parts[2]]].set_zlabel("Z")
+        x[axes[circle_parts[2]]].set_xlabel("X (East) [m]")
+        x[axes[circle_parts[2]]].set_ylabel("Y (North) [m]")
+        # x[axes[circle_parts[2]]].set_zlabel("Z (Up) [m]")
         x[axes[circle_parts[3]]].set_title("Counter-Clockwise Backward")
-        x[axes[circle_parts[3]]].set_xlabel("X")
-        x[axes[circle_parts[3]]].set_ylabel("Y")
-        # x[axes[circle_parts[3]]].set_zlabel("Z")
+        x[axes[circle_parts[3]]].set_xlabel("X (East) [m]")
+        x[axes[circle_parts[3]]].set_ylabel("Y (North) [m]")
+        # x[axes[circle_parts[3]]].set_zlabel("Z (Up) [m]")
 
     if not args.show:
         plt.close()
@@ -2088,7 +2108,7 @@ def plot_circles_stats_merged(args):
         x.tick_params(axis="y", labelsize=fontsize * fontsize_scale)
         x.set_xticks(circle_part_positions[: len(circle_labels)])
         x.set_xticklabels(circle_labels)
-        # x.set_ylim([0.2, 0.55])
+        x.set_ylim([0.1, 0.45])
     ax[0].set_ylabel(
         r"$\|(v_{x},\omega_{z})\|_2$ Absolute Error", fontsize=fontsize * fontsize_scale
     )
@@ -2178,25 +2198,24 @@ def plot_circles_gps1(args, part: str, idx: int):
                         x_range=cmd[n][1][1],
                     )
             for controller in controllers:
-                for i in range(len(gps[f"{controller}_x"][0])):
-                    if i == idx:
-                        ax3.plot(
-                            gps[f"{controller}_x"][0][i][1],
-                            gps[f"{controller}_y"][0][i][1],
-                            gps[f"{controller}_z"][0][i][1],
-                            color=colors[controller][0],
-                            label=controller_labels[controllers.index(controller)]
-                            + " GNSS",
-                            linewidth=linewidth * linewidth_scale,
-                        )
-                        ax2.plot(
-                            gps[f"{controller}_x"][0][i][1],
-                            gps[f"{controller}_y"][0][i][1],
-                            color=colors[controller][0],
-                            label=controller_labels[controllers.index(controller)]
-                            + " GNSS",
-                            linewidth=linewidth * linewidth_scale,
-                        )
+                if len(gps[f"{controller}_x"][0]) != 0:
+                    ax3.plot(
+                        gps[f"{controller}_x"][0][idx][1],
+                        gps[f"{controller}_y"][0][idx][1],
+                        gps[f"{controller}_z"][0][idx][1],
+                        color=colors[controller][0],
+                        label=controller_labels[controllers.index(controller)]
+                        + " GNSS",
+                        linewidth=linewidth * linewidth_scale,
+                    )
+                    ax2.plot(
+                        gps[f"{controller}_x"][0][idx][1],
+                        gps[f"{controller}_y"][0][idx][1],
+                        color=colors[controller][0],
+                        label=controller_labels[controllers.index(controller)]
+                        + " GNSS",
+                        linewidth=linewidth * linewidth_scale,
+                    )
             ang = np.linspace(0, 2 * np.pi, 100)
             xx, yy = 0.5 * np.cos(ang), 0.5 * np.sin(ang)
             xlim, ylim, zlim = ax3.get_xlim(), ax3.get_ylim(), ax3.get_zlim()
@@ -2228,9 +2247,9 @@ def plot_circles_gps1(args, part: str, idx: int):
         x.tick_params(axis="x", labelsize=fontsize * fontsize_scale)
         x.tick_params(axis="y", labelsize=fontsize * fontsize_scale)
     ax3.tick_params(axis="z", labelsize=fontsize * fontsize_scale)
-    ax2.set_xlabel("X [m]", fontsize=fontsize * fontsize_scale)
-    ax2.set_ylabel("Y [m]", fontsize=fontsize * fontsize_scale)
-    ax3.set_zlabel("Z [m]", fontsize=fontsize * fontsize_scale)
+    ax2.set_xlabel("X (East) [m]", fontsize=fontsize * fontsize_scale)
+    ax2.set_ylabel("Y (North) [m]", fontsize=fontsize * fontsize_scale)
+    ax3.set_zlabel("Z (Up) [m]", fontsize=fontsize * fontsize_scale)
     ax3.view_init(elev=10, azim=-50, roll=0)
 
     leg = ax3.legend(
@@ -2260,6 +2279,219 @@ def plot_circles_gps1(args, part: str, idx: int):
     if not args.show:
         plt.close()
 
+
+def plot_autonomy_gps(args):
+    plot_scale: float = 1.0
+    fig, ax = plt.subplots(
+        1,
+        3,
+        # subplot_kw={"projection": "3d"},
+        figsize=[sz * plot_scale for sz in plt.rcParams["figure.figsize"]],
+    )
+
+    for tp, d_type in load_experiment(args.path + "/autonomy/", args.reload).items():
+        if tp not in autonomy_types:
+            continue
+        for pt, d in d_type.items():
+            x_reference = {}
+            gps, goal = {}, {}
+            for n, pairs in get_data(
+                d, topic_names["linear_cmd"], pt, icr_correction
+            ).items():
+                x_reference[n] = [x[0] for x, _ in pairs]
+            for coor in ["x", "y", "z"]:
+                for n, pairs in get_data(
+                    d, topic_names[f"gps_odom_{coor}"], pt, icr_correction
+                ).items():
+                    gps[n + "_" + coor] = pairs
+            for coor in ["x", "y", "yaw"]:
+                for n, pairs in get_data(
+                    d, topic_names[f"goal_pose_{coor}"], pt, icr_correction
+                ).items():
+                    goal[n + "_" + coor] = pairs
+            for i, (gpsx, gpsy, gpsz, goalx, goaly, goalyaw) in enumerate(
+                zip(
+                    gps[f"{controllers[0]}_x"],
+                    gps[f"{controllers[0]}_y"],
+                    gps[f"{controllers[0]}_z"],
+                    goal[f"{controllers[0]}_x"],
+                    goal[f"{controllers[0]}_y"],
+                    goal[f"{controllers[0]}_yaw"],
+                )
+            ):
+                idx = i
+                # NOTE: Using both tries for the first repetition to maintain path consistency.
+                if "_c" in pt:
+                    idx = 0 if (i == 0 or i == 1) else i - 1
+                # ax[idx].plot(gpsx[1], gpsy[1], gpsz[1], color=colors[controllers[0]][0])
+                ax[idx].plot(gpsx[1], gpsy[1], color=colors[controllers[0]][0])
+                ax[idx].plot(goalx[1], goaly[1], color="r", linestyle="", marker="x")
+
+        fig.suptitle(tp)
+
+    for x in ax:
+        x.grid(True, which="both", axis="both")
+        x.minorticks_on()
+        x.legend()
+        x.set_aspect("equal", "box")
+        # ax.axis("equal")
+        x.set_ylim([-34.0, 0.0])
+        x.set_xlim([-21.0, 11.0])
+        x.invert_yaxis()
+        x.invert_xaxis()
+        x.set_xlabel("X (East) [m]")
+        # x.set_zlabel("Z (Up) [m]")
+    ax[0].set_ylabel("Y (North) [m]")
+
+    if not args.show:
+        plt.close()
+
+
+def plot_autonomy_gps1(args, is_3d: bool = False):
+    fontsize_scale: float = 1.6 if is_3d else 1.3
+    linewidth_scale: float = 1.3 if is_3d else 1.6
+    markersize_scale: float = 1.0
+    plot_scale: float = 2.6 if is_3d else 1.6
+    fig, ax = plt.subplots(
+        1,
+        2,
+        sharex=True,
+        sharey=True,
+        subplot_kw={"projection": "3d"} if is_3d else None,
+        figsize=[sz * plot_scale for sz in plt.rcParams["figure.figsize"]],
+    )
+
+    for tp, d_type in load_experiment(args.path + "/autonomy/", args.reload).items():
+        if tp not in autonomy_types:
+            continue
+        for pt, d in d_type.items():
+            x_reference = {}
+            gps, goal = {}, {}
+            for n, pairs in get_data(
+                d, topic_names["linear_cmd"], pt, icr_correction
+            ).items():
+                x_reference[n] = [x[0] for x, _ in pairs]
+            for coor in ["x", "y", "z"]:
+                for n, pairs in get_data(
+                    d, topic_names[f"gps_odom_{coor}"], pt, icr_correction
+                ).items():
+                    gps[n + "_" + coor] = pairs
+            for coor in ["x", "y", "yaw"]:
+                for n, pairs in get_data(
+                    d, topic_names[f"goal_pose_{coor}"], pt, icr_correction
+                ).items():
+                    goal[n + "_" + coor] = pairs
+            for i, (gpsx, gpsy, gpsz, goalx, goaly, goalyaw) in enumerate(
+                zip(
+                    gps[f"{controllers[0]}_x"][-2:],
+                    gps[f"{controllers[0]}_y"][-2:],
+                    gps[f"{controllers[0]}_z"][-2:],
+                    goal[f"{controllers[0]}_x"][-2:],
+                    goal[f"{controllers[0]}_y"][-2:],
+                    goal[f"{controllers[0]}_yaw"][-2:],
+                )
+            ):
+                ax[i].plot(
+                    gpsx[1],
+                    gpsy[1],
+                    gpsz[1],
+                    color=colors[controllers[0]][0],
+                    label="GNSS Pose" if "_c" in pt else "",
+                    linewidth=linewidth * linewidth_scale,
+                ) if is_3d else ax[i].plot(
+                    gpsx[1],
+                    gpsy[1],
+                    color=colors[controllers[0]][0],
+                    label="GNSS Pose" if "_c" in pt else "",
+                    linewidth=linewidth * linewidth_scale,
+                )
+                if not is_3d:
+                    ax[i].plot(
+                        goalx[1],
+                        goaly[1],
+                        color="r",
+                        linestyle="",
+                        marker="x",
+                        label="Goal Pose" if "_c" in pt else "",
+                        markersize=markersize * markersize_scale,
+                        markeredgewidth=linewidth * linewidth_scale,
+                    )
+            # NOTE: The first repetition is too crowded for publication, but we can still use the final hill section
+            # as the repeated attempt for repetition two.
+            if "_c" in pt:
+                ax[0].plot(
+                    gps[f"{controllers[0]}_x"][1][1],
+                    gps[f"{controllers[0]}_y"][1][1],
+                    gps[f"{controllers[0]}_z"][1][1],
+                    color=colors[controllers[0]][0],
+                    linewidth=linewidth * linewidth_scale,
+                ) if is_3d else ax[0].plot(
+                    gps[f"{controllers[0]}_x"][1][1],
+                    gps[f"{controllers[0]}_y"][1][1],
+                    color=colors[controllers[0]][0],
+                    linewidth=linewidth * linewidth_scale,
+                )
+                if not is_3d:
+                    ax[0].plot(
+                        goal[f"{controllers[0]}_x"][1][1],
+                        goal[f"{controllers[0]}_y"][1][1],
+                        color="r",
+                        linestyle="",
+                        marker="x",
+                        markersize=markersize * markersize_scale,
+                        markeredgewidth=linewidth * linewidth_scale,
+                    )
+
+    img = plt.imread(args.path + "/autonomy/autonomy_polygon.jpg")
+    for x in ax:
+        x.grid(True, which="both", axis="both")
+        # x.minorticks_on()
+        x.tick_params(axis="x", labelsize=fontsize * fontsize_scale)
+        x.tick_params(axis="y", labelsize=fontsize * fontsize_scale)
+        x.set_aspect("equal", "box")
+        # x.set_ylim([-36.0, 0.0])
+        # x.set_xlim([-21.0, 11.0]
+        if not is_3d:
+            x.set_xlabel("X (East) [m]", fontsize=fontsize * fontsize_scale)
+            x.imshow(img, extent=x.get_xlim() + x.get_ylim(), alpha=0.9)
+        if is_3d:
+            x.tick_params(axis="z", labelsize=fontsize * fontsize_scale)
+            x.view_init(elev=5, azim=130, roll=0)
+            x.zaxis.set_major_locator(MaxNLocator(nbins=2))
+            x.set_zlim([0.0, 6.0])
+    if not is_3d:
+        ax[0].set_ylabel("Y (North) [m]", fontsize=fontsize * fontsize_scale)
+    if is_3d:
+        ax[-1].tick_params(labelleft=True)
+        ax[-1].set_zlabel("Z (Up) [m]", fontsize=fontsize * fontsize_scale)
+
+    leg = ax[-1].legend(
+        handlelength=1.0,
+        borderpad=0.05,
+        labelspacing=0.2,
+        fontsize=fontsize * fontsize_scale * 0.75,
+        columnspacing=0.2,
+        handletextpad=0.2,
+        loc="upper left",
+        # ncol=1,
+        bbox_to_anchor=(0.0, 0.65) if is_3d else None,
+        # bbox_transform=fig.transFigure,
+    )
+    for leg_line in leg.get_lines():
+        leg_line.set_linewidth(linewidth * linewidth_scale * 1.25)
+
+    figure_file = Path(
+        args.path, "images", f"autonomy_gps1{'_3d' if is_3d else ''}.{file_format}"
+    )
+    if not is_3d:
+        fig.tight_layout()
+    fig.savefig(
+        fname=figure_file.as_posix(),
+        format=file_format,
+        bbox_inches="tight",
+        pad_inches=0.5 if is_3d else 0.0,
+    )
+    logger.info(f"saved to: {figure_file}")
     if not args.show:
         plt.close()
 
@@ -2287,6 +2519,9 @@ if __name__ == "__main__":
     parser.add_argument("--rotations-gps", action="store_true", default=False)
     parser.add_argument("--circles-gps", action="store_true", default=False)
     parser.add_argument("--circles-gps1", action="store_true", default=False)
+    parser.add_argument("--autonomy-gps", action="store_true", default=False)
+    parser.add_argument("--autonomy-gps1", action="store_true", default=False)
+    parser.add_argument("--autonomy-gps1-3d", action="store_true", default=False)
     parser.add_argument("--all", action="store_true", default=False)
     args = parser.parse_args()
 
@@ -2305,6 +2540,7 @@ if __name__ == "__main__":
         # "medium_grass",
     ]
     circle_types: List[str] = ["circle_inclined", "circle_small_grass"]
+    autonomy_types: List[str] = ["autonomy"]
     hill_parts: List[str] = [
         "_forward",
         "_backward",
@@ -2313,6 +2549,7 @@ if __name__ == "__main__":
     ]
     rotation_parts: List[str] = ["_cw", "_ccw"]
     circle_parts: List[str] = ["_cw", "_backward_cw", "_ccw", "_backward_ccw"]
+    autonomy_parts: List[str] = ["_a", "_b", "_c"]
     controllers: List[str] = ["agent_goal", "agent_goal_dir", "kinematics"]
 
     icr_correction: bool = True
@@ -2436,10 +2673,10 @@ if __name__ == "__main__":
             circle_parts[3]: (2.5, 0.1),
         },
         circle_types[1]: {
-            circle_parts[0]: (0.0, 0.0),
-            circle_parts[1]: (0.0, 0.0),
-            circle_parts[2]: (0.0, 0.0),
-            circle_parts[3]: (0.0, 0.0),
+            circle_parts[0]: (1.6, 0.1),
+            circle_parts[1]: (1.9, 0.1),
+            circle_parts[2]: (1.8, 0.1),
+            circle_parts[3]: (7.1, 0.1),
         },
     }
 
@@ -2504,6 +2741,9 @@ if __name__ == "__main__":
         "gps_odom_x": robot_prefix + gps_prefix + "/odometry/gps/pose/pose/position/x",
         "gps_odom_y": robot_prefix + gps_prefix + "/odometry/gps/pose/pose/position/y",
         "gps_odom_z": robot_prefix + gps_prefix + "/odometry/gps/pose/pose/position/z",
+        "goal_pose_x": robot_prefix + "/goal_pose/pose/position/x",
+        "goal_pose_y": robot_prefix + "/goal_pose/pose/position/y",
+        "goal_pose_yaw": robot_prefix + "/goal_pose/pose/orientation/yaw",
     }
 
     args_stats = deepcopy(args)
@@ -2525,6 +2765,9 @@ if __name__ == "__main__":
         plot_circles_wheels(args_stats)
         plot_circles_gps(args_stats)
         plot_circles_gps1(args_stats, circle_types[0] + circle_parts[0], 0)
+        plot_autonomy_gps(args_stats)
+        plot_autonomy_gps1(args_stats, is_3d=False)
+        plot_autonomy_gps1(args_stats, is_3d=True)
     else:
         if args.hills:
             plot_hills(args)
@@ -2560,6 +2803,12 @@ if __name__ == "__main__":
             plot_circles_gps(args_stats)
         if args.circles_gps1:
             plot_circles_gps1(args_stats, circle_types[0] + circle_parts[0], 0)
+        if args.autonomy_gps:
+            plot_autonomy_gps(args_stats)
+        if args.autonomy_gps1:
+            plot_autonomy_gps1(args_stats, is_3d=False)
+        if args.autonomy_gps1_3d:
+            plot_autonomy_gps1(args_stats, is_3d=True)
 
     if args.show:
         plt.show()
