@@ -676,7 +676,7 @@ def plot_hills_stats(args):
         x.set_ylim([0.0, 0.4])
     for x in ax:
         x[0, 0].set_ylabel(
-            r"$v_{x}$ Absolute Error [$\frac{m}{s}$]",
+            r"$v_{x}$ Absolute Error [$\frac{\mathrm{m}}{\mathrm{s}}$]",
             fontsize=fontsize * fontsize_scale,
         )
     legend = [
@@ -831,7 +831,7 @@ def plot_rotations_stats(args):
         x.set_xticklabels(rotation_labels)
         x.set_ylim([0.0, 0.4])
     ax[0, 0].set_ylabel(
-        r"$\omega_{z}$ Absolute Error [$\frac{rad}{s}$]",
+        r"$\omega_{z}$ Absolute Error [$\frac{\mathrm{rad}}{\mathrm{s}}$]",
         fontsize=fontsize * fontsize_scale,
     )
     legend = [
@@ -1360,7 +1360,7 @@ def plot_circles_wheels(args):
             cmd = {}
             velocity, current = {}, {}
             for n, pairs in get_data(
-                d, topic_names["linear_cmd"], pt, icr_correction
+                d, topic_names["angular_cmd"], pt, icr_correction
             ).items():
                 cmd[n] = extract_data(
                     pairs,
@@ -1630,7 +1630,7 @@ def plot_circles_gps(args):
             cmd = {}
             gps = {}
             for n, pairs in get_data(
-                d, topic_names["linear_cmd"], pt, icr_correction
+                d, topic_names["angular_cmd"], pt, icr_correction
             ).items():
                 cmd[n] = extract_data(
                     pairs,
@@ -1794,7 +1794,9 @@ def plot_hills1(args, part: str, full: bool = True):
         x.minorticks_on()
         x.tick_params(axis="x", labelsize=fontsize * fontsize_scale)
         x.tick_params(axis="y", labelsize=fontsize * fontsize_scale)
-    ax[0].set_ylabel(r"$v_{x}$ [$\frac{m}{s}$]", fontsize=fontsize * fontsize_scale)
+    ax[0].set_ylabel(
+        r"$v_{x}$ [$\frac{\mathrm{m}}{\mathrm{s}}$]", fontsize=fontsize * fontsize_scale
+    )
     ax[0].set_xlabel("Time [s]", fontsize=fontsize * fontsize_scale)
     leg = ax[0].legend(
         # handlelength=0.5,
@@ -1913,10 +1915,12 @@ def plot_rotations_wheels1(args, part: str, full: bool = True):
         "Rear Right Wheel", fontsize=fontsize * fontsize_scale
     )
     ax[axes[wheels[0]]].set_ylabel(
-        r"$\omega$ [$\frac{rad}{s}$]", fontsize=fontsize * fontsize_scale
+        r"$\omega$ [$\frac{\mathrm{rad}}{\mathrm{s}}$]",
+        fontsize=fontsize * fontsize_scale,
     )
     ax[axes[wheels[2]]].set_ylabel(
-        r"$\omega$ [$\frac{rad}{s}$]", fontsize=fontsize * fontsize_scale
+        r"$\omega$ [$\frac{\mathrm{rad}}{\mathrm{s}}$]",
+        fontsize=fontsize * fontsize_scale,
     )
     ax[axes[wheels[2]]].set_xlabel("Time [s]", fontsize=fontsize * fontsize_scale)
     ax[axes[wheels[3]]].set_xlabel("Time [s]", fontsize=fontsize * fontsize_scale)
@@ -1928,10 +1932,12 @@ def plot_rotations_wheels1(args, part: str, full: bool = True):
     axt[axes[wheels[0]]].invert_yaxis()
     axt[axes[wheels[2]]].invert_yaxis()
     axt[axes[wheels[1]]].set_ylabel(
-        r"$\omega_{z}$ [$\frac{rad}{s}$]", fontsize=fontsize * fontsize_scale
+        r"$\omega_{z}$ [$\frac{\mathrm{rad}}{\mathrm{s}}$]",
+        fontsize=fontsize * fontsize_scale,
     )
     axt[axes[wheels[3]]].set_ylabel(
-        r"$\omega_{z}$ [$\frac{rad}{s}$]", fontsize=fontsize * fontsize_scale
+        r"$\omega_{z}$ [$\frac{\mathrm{rad}}{\mathrm{s}}$]",
+        fontsize=fontsize * fontsize_scale,
     )
 
     leg = ax[axes[wheels[0]]].legend(
@@ -2180,7 +2186,7 @@ def plot_circles_gps1(args, part: str, idx: int):
             cmd = {}
             gps = {}
             for n, pairs in get_data(
-                d, topic_names["linear_cmd"], pt, icr_correction
+                d, topic_names["angular_cmd"], pt, icr_correction
             ).items():
                 cmd[n] = extract_data(
                     pairs,
@@ -2219,8 +2225,8 @@ def plot_circles_gps1(args, part: str, idx: int):
             ang = np.linspace(0, 2 * np.pi, 100)
             xx, yy = 0.5 * np.cos(ang), 0.5 * np.sin(ang)
             xlim, ylim, zlim = ax3.get_xlim(), ax3.get_ylim(), ax3.get_zlim()
-            xx += xlim[1] - 0.8
-            yy += ylim[0] + 0.9
+            xx += xlim[1] - 0.7
+            yy += ylim[0] + 0.8
             zz = zlim[0]
             ax3.plot(
                 xx,
@@ -2496,6 +2502,331 @@ def plot_autonomy_gps1(args, is_3d: bool = False):
         plt.close()
 
 
+def plot_hills_wheels_scatter(args):
+    fontsize_scale: float = 1.5
+    scattersize_scale: float = 1.0
+    plot_scale: float = 2.0
+    ax_up, ax_dn = 0, 1
+    fig, ax = [], []
+    for i in range(2):
+        f, a = plt.subplots(
+            4,
+            len(hill_types),
+            figsize=[sz * plot_scale for sz in plt.rcParams["figure.figsize"]],
+        )
+        fig.append(f)
+        ax.append(a)
+
+    for tp, d_type in load_experiment(args.path + "/hill/", args.reload).items():
+        if tp not in hill_types:
+            continue
+        for pt, d in d_type.items():
+            cmd = {}
+            velocity = {}
+            for n, pairs in get_data(
+                d, topic_names["linear_cmd"], pt, icr_correction
+            ).items():
+                cmd[n] = extract_data(
+                    pairs,
+                    is_reference=True,
+                    tail_offsets=hill_offsets[tp][pt.replace(tp, "")],
+                )
+            for i, wheel in enumerate(["fl", "fr", "rl", "rr"]):
+                for n, pairs in get_data(
+                    d, topic_names[f"wheel_{wheel}_velocity"], pt, icr_correction
+                ).items():
+                    velocity[n + wheel], _ = extract_data(
+                        pairs,
+                        is_reference=False,
+                        x_reference=cmd[n][1][0],
+                        x_range=cmd[n][1][1],
+                    )
+            for controller in controllers:
+                if controller == "agent_goal_dir":
+                    continue
+                if len(velocity[controller + "fr"]) != 0:
+                    ax[ax_dn if "_down" in pt else ax_up][
+                        2 if "_backward" in pt else 0, hill_types.index(tp)
+                    ].scatter(
+                        np.concatenate([v[1] for v in velocity[controller + "fr"]]),
+                        np.concatenate([v[1] for v in velocity[controller + "fl"]]),
+                        s=scattersize * scattersize_scale,
+                        color=colors[controller][0],
+                        label=controller_labels[controllers.index(controller)],
+                    )
+                    ax[ax_dn if "_down" in pt else ax_up][
+                        3 if "_backward" in pt else 1, hill_types.index(tp)
+                    ].scatter(
+                        np.concatenate([v[1] for v in velocity[controller + "rr"]]),
+                        np.concatenate([v[1] for v in velocity[controller + "rl"]]),
+                        s=scattersize * scattersize_scale,
+                        color=colors[controller][0],
+                        label=controller_labels[controllers.index(controller)],
+                    )
+
+        for x in ax:
+            x[0, hill_types.index(tp)].set_title(
+                hill_names[hill_types.index(tp)], fontsize=fontsize * fontsize_scale
+            )
+
+    fig[ax_up].suptitle("Hill Climbing", fontsize=fontsize * fontsize_scale)
+    fig[ax_dn].suptitle("Hill Descending", fontsize=fontsize * fontsize_scale)
+    for x in itertools.chain(*[x.flat for x in ax]):
+        x.grid(True, which="both", axis="both")
+        x.minorticks_on()
+        x.set_aspect("equal", "box")
+        x.tick_params(axis="x", labelsize=fontsize * fontsize_scale)
+        x.tick_params(axis="y", labelsize=fontsize * fontsize_scale)
+        # 15.0 with goal_dir
+        x.set_xlim([-14.0, 14.0])
+        x.set_ylim([-14.0, 14.0])
+
+    for x in itertools.chain(*[x[:, 0].flat for x in ax]):
+        x.set_ylabel(
+            r"$\omega_{\text{left}}$ [$\frac{\mathrm{rad}}{\mathrm{s}}$]",
+            fontsize=fontsize * fontsize_scale,
+        )
+    for x in itertools.chain(*[x[3, :].flat for x in ax]):
+        x.set_xlabel(
+            r"$\omega_{\text{right}}$ [$\frac{\mathrm{rad}}{\mathrm{s}}$]",
+            fontsize=fontsize * fontsize_scale,
+        )
+
+    for x in ax:
+        leg = x[0, 0].legend(
+            handlelength=0.5,
+            borderpad=0.05,
+            labelspacing=0.2,
+            fontsize=fontsize * fontsize_scale * 0.75,
+            columnspacing=0.2,
+            handletextpad=0.2,
+            # loc="upper left",
+            # ncol=1,
+            # bbox_to_anchor=(0.0, 0.5),
+            # bbox_transform=fig.transFigure,
+        )
+        for leg_handle in leg.legend_handles:
+            leg_handle.set_sizes([scattersize * scattersize_scale * 20])
+
+    dirs: List[str] = ["up", "down"]
+    for i, f in enumerate(fig):
+        figure_file = Path(
+            args.path, "images", f"hills_{dirs[i]}_wheels_scatter.{file_format}"
+        )
+        f.tight_layout()
+        f.savefig(
+            fname=figure_file.as_posix(),
+            format=file_format,
+            bbox_inches="tight",
+            pad_inches=0.0,
+        )
+        logger.info(f"saved to: {figure_file}")
+    if not args.show:
+        plt.close()
+
+
+def plot_rotations_wheels_scatter(args):
+    fontsize_scale: float = 1.5
+    scattersize_scale: float = 1.0
+    plot_scale: float = 2.0
+    fig, ax = plt.subplots(
+        4,
+        len(rotation_types[:-1]),
+        figsize=[sz * plot_scale for sz in plt.rcParams["figure.figsize"]],
+    )
+
+    for tp, d_type in load_experiment(args.path + "/rotation/", args.reload).items():
+        if tp not in rotation_types:
+            continue
+        if "gradual" in tp:
+            continue
+        for pt, d in d_type.items():
+            cmd = {}
+            velocity = {}
+            for n, pairs in get_data(
+                d, topic_names["angular_cmd"], pt, icr_correction
+            ).items():
+                cmd[n] = extract_data(
+                    pairs,
+                    is_reference=True,
+                    tail_offsets=rotation_offsets[tp][pt.replace(tp, "")],
+                )
+            for i, wheel in enumerate(["fl", "fr", "rl", "rr"]):
+                for n, pairs in get_data(
+                    d, topic_names[f"wheel_{wheel}_velocity"], pt, icr_correction
+                ).items():
+                    velocity[n + wheel], _ = extract_data(
+                        pairs,
+                        is_reference=False,
+                        x_reference=cmd[n][1][0],
+                        x_range=cmd[n][1][1],
+                    )
+            for controller in controllers:
+                if len(velocity[controller + "fr"]) != 0:
+                    ax[2 if "_ccw" in pt else 0, rotation_types.index(tp)].scatter(
+                        np.concatenate([v[1] for v in velocity[controller + "fr"]]),
+                        np.concatenate([v[1] for v in velocity[controller + "fl"]]),
+                        s=scattersize * scattersize_scale,
+                        color=colors[controller][0],
+                        label=controller_labels[controllers.index(controller)],
+                    )
+                    ax[3 if "_ccw" in pt else 1, rotation_types.index(tp)].scatter(
+                        np.concatenate([v[1] for v in velocity[controller + "rr"]]),
+                        np.concatenate([v[1] for v in velocity[controller + "rl"]]),
+                        s=scattersize * scattersize_scale,
+                        color=colors[controller][0],
+                        label=controller_labels[controllers.index(controller)],
+                    )
+
+        ax[0, rotation_types.index(tp)].set_title(
+            rotation_names[rotation_types.index(tp)], fontsize=fontsize * fontsize_scale
+        )
+
+    fig.suptitle("In-place Rotations", fontsize=fontsize * fontsize_scale)
+    for x in itertools.chain(*[x.flat for x in ax]):
+        x.grid(True, which="both", axis="both")
+        x.minorticks_on()
+        x.set_aspect("equal", "box")
+        x.tick_params(axis="x", labelsize=fontsize * fontsize_scale)
+        x.tick_params(axis="y", labelsize=fontsize * fontsize_scale)
+        # 18.5 with goal_dir
+        x.set_xlim([-12.5, 12.5])
+        x.set_ylim([-12.5, 12.5])
+
+    for x in ax[:, 0].flat:
+        x.set_ylabel(
+            r"$\omega_{\text{left}}$ [$\frac{\mathrm{rad}}{\mathrm{s}}$]",
+            fontsize=fontsize * fontsize_scale,
+        )
+    for x in ax[3, :].flat:
+        x.set_xlabel(
+            r"$\omega_{\text{right}}$ [$\frac{\mathrm{rad}}{\mathrm{s}}$]",
+            fontsize=fontsize * fontsize_scale,
+        )
+
+    leg = ax[0, 0].legend(
+        handlelength=0.5,
+        borderpad=0.05,
+        labelspacing=0.2,
+        fontsize=fontsize * fontsize_scale * 0.75,
+        columnspacing=0.2,
+        handletextpad=0.2,
+        # loc="upper left",
+        # ncol=1,
+        # bbox_to_anchor=(0.0, 0.5),
+        # bbox_transform=fig.transFigure,
+    )
+    for leg_handle in leg.legend_handles:
+        leg_handle.set_sizes([scattersize * scattersize_scale * 20])
+
+    figure_file = Path(args.path, "images", f"rotations_wheels_scatter.{file_format}")
+    fig.tight_layout()
+    fig.savefig(
+        fname=figure_file.as_posix(),
+        format=file_format,
+        bbox_inches="tight",
+        pad_inches=0.0,
+    )
+    logger.info(f"saved to: {figure_file}")
+    if not args.show:
+        plt.close()
+
+
+def plot_circles_wheels_scatter(args):
+    plot_scale: float = 1.0
+    axes = {
+        circle_parts[0]: ((0, 0), (1, 0)),
+        circle_parts[1]: ((0, 1), (1, 1)),
+        circle_parts[2]: ((2, 0), (3, 0)),
+        circle_parts[3]: ((2, 1), (3, 1)),
+    }
+    fig, ax = [], []
+    for _ in range(len(circle_types)):
+        f, a = plt.subplots(
+            4, 2, figsize=[sz * plot_scale for sz in plt.rcParams["figure.figsize"]]
+        )
+        fig.append(f)
+        ax.append(a)
+
+    for tp, d_type in load_experiment(args.path + "/circle/", args.reload).items():
+        if tp not in circle_types:
+            continue
+        for pt, d in d_type.items():
+            cmd = {}
+            velocity = {}
+            for n, pairs in get_data(
+                d, topic_names["angular_cmd"], pt, icr_correction
+            ).items():
+                cmd[n] = extract_data(
+                    pairs,
+                    is_reference=True,
+                    tail_offsets=circle_offsets[tp][pt.replace(tp, "")],
+                )
+            for i, wheel in enumerate(["fl", "fr", "rl", "rr"]):
+                for n, pairs in get_data(
+                    d, topic_names[f"wheel_{wheel}_velocity"], pt, icr_correction
+                ).items():
+                    velocity[n + wheel], _ = extract_data(
+                        pairs,
+                        is_reference=False,
+                        x_reference=cmd[n][1][0],
+                        x_range=cmd[n][1][1],
+                    )
+            for controller in controllers:
+                if len(velocity[controller + "fr"]) != 0:
+                    ax[circle_types.index(tp)][axes[pt.replace(tp, "")][0]].scatter(
+                        np.concatenate([v[1] for v in velocity[controller + "fr"]]),
+                        np.concatenate([v[1] for v in velocity[controller + "fl"]]),
+                        s=1,
+                        color=colors[controller][0],
+                    )
+                    ax[circle_types.index(tp)][axes[pt.replace(tp, "")][1]].scatter(
+                        np.concatenate([v[1] for v in velocity[controller + "rr"]]),
+                        np.concatenate([v[1] for v in velocity[controller + "rl"]]),
+                        s=1,
+                        color=colors[controller][0],
+                    )
+
+        fig[circle_types.index(tp)].suptitle(tp)
+
+    for x in itertools.chain(*[x.flat for x in ax]):
+        x.grid(True, which="both", axis="both")
+        x.minorticks_on()
+        x.set_aspect("equal", "box")
+        x.set_xlim([-17.5, 17.5])
+        x.set_ylim([-17.5, 17.5])
+        x.legend()
+
+    for x in ax:
+        x[axes[circle_parts[0]][0]].set_title("Clockwise Forward")
+        x[axes[circle_parts[0]][0]].set_ylabel(r"$\omega_{left}$ [$\frac{rad}{s}$]")
+        x[axes[circle_parts[0]][1]].set_ylabel(r"$\omega_{left}$ [$\frac{rad}{s}$]")
+        x[axes[circle_parts[1]][0]].set_title("Clockwise Backward")
+        x[axes[circle_parts[2]][0]].set_title("Counter-Clockwise Forward")
+        x[axes[circle_parts[2]][0]].set_ylabel(r"$\omega_{left}$ [$\frac{rad}{s}$]")
+        x[axes[circle_parts[2]][1]].set_ylabel(r"$\omega_{left}$ [$\frac{rad}{s}$]")
+        x[axes[circle_parts[2]][1]].set_xlabel("Time [s]")
+        x[axes[circle_parts[3]][0]].set_title("Counter-Clockwise Backward")
+        x[axes[circle_parts[3]][1]].set_xlabel("Time [s]")
+
+    for i, f in enumerate(fig):
+        figure_file = Path(
+            args.path,
+            "images",
+            f"circles_{circle_types[i]}_wheels_scatter.{file_format}",
+        )
+        f.tight_layout()
+        f.savefig(
+            fname=figure_file.as_posix(),
+            format=file_format,
+            bbox_inches="tight",
+            pad_inches=0.0,
+        )
+        logger.info(f"saved to: {figure_file}")
+    if not args.show:
+        plt.close()
+
+
 if __name__ == "__main__":
     import argparse
 
@@ -2512,9 +2843,14 @@ if __name__ == "__main__":
     parser.add_argument("--circles-stats", action="store_true", default=False)
     parser.add_argument("--circles-stats-merged", action="store_true", default=False)
     parser.add_argument("--hills-wheels", action="store_true", default=False)
+    parser.add_argument("--hills-wheels-scatter", action="store_true", default=False)
     parser.add_argument("--rotations-wheels", action="store_true", default=False)
     parser.add_argument("--rotations-wheels1", action="store_true", default=False)
+    parser.add_argument(
+        "--rotations-wheels-scatter", action="store_true", default=False
+    )
     parser.add_argument("--circles-wheels", action="store_true", default=False)
+    parser.add_argument("--circles-wheels-scatter", action="store_true", default=False)
     parser.add_argument("--hills-gps", action="store_true", default=False)
     parser.add_argument("--rotations-gps", action="store_true", default=False)
     parser.add_argument("--circles-gps", action="store_true", default=False)
@@ -2584,6 +2920,7 @@ if __name__ == "__main__":
     alpha: float = 0.2
     fontsize: float = 15.0
     markersize: float = 10
+    scattersize: float = 1.0
     stats_marker: List[str] = ["_", "X"]
     stats_markersize: List[int] = [150, 100]
     stats_markerwidth: List[float] = [3.5, 0.0]
@@ -2753,16 +3090,19 @@ if __name__ == "__main__":
         plot_hills1(args, hill_types[1] + hill_parts[0], full=True)
         plot_hills_stats(args_stats)
         plot_hills_wheels(args_stats)
+        plot_hills_wheels_scatter(args_stats)
         plot_hills_gps(args_stats)
         plot_rotations(args)
         plot_rotations_stats(args_stats)
         plot_rotations_wheels(args_stats)
         plot_rotations_wheels1(args, rotation_types[3] + rotation_parts[0], full=True)
+        plot_rotations_wheels_scatter(args_stats)
         plot_rotations_gps(args_stats)
         plot_circles(args)
         plot_circles_stats(args_stats)
         plot_circles_stats_merged(args_stats)
         plot_circles_wheels(args_stats)
+        plot_circles_wheels_scatter(args_stats)
         plot_circles_gps(args_stats)
         plot_circles_gps1(args_stats, circle_types[0] + circle_parts[0], 0)
         plot_autonomy_gps(args_stats)
@@ -2777,6 +3117,8 @@ if __name__ == "__main__":
             plot_hills_stats(args_stats)
         if args.hills_wheels:
             plot_hills_wheels(args_stats)
+        if args.hills_wheels_scatter:
+            plot_hills_wheels_scatter(args_stats)
         if args.hills_gps:
             plot_hills_gps(args_stats)
         if args.rotations:
@@ -2785,6 +3127,8 @@ if __name__ == "__main__":
             plot_rotations_stats(args_stats)
         if args.rotations_wheels:
             plot_rotations_wheels(args_stats)
+        if args.rotations_wheels_scatter:
+            plot_rotations_wheels_scatter(args_stats)
         if args.rotations_wheels1:
             plot_rotations_wheels1(
                 args_stats, rotation_types[3] + rotation_parts[0], full=True
@@ -2799,6 +3143,8 @@ if __name__ == "__main__":
             plot_circles_stats_merged(args_stats)
         if args.circles_wheels:
             plot_circles_wheels(args_stats)
+        if args.circles_wheels_scatter:
+            plot_circles_wheels_scatter(args_stats)
         if args.circles_gps:
             plot_circles_gps(args_stats)
         if args.circles_gps1:
