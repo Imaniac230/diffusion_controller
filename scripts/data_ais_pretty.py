@@ -80,13 +80,69 @@ def parse_experiment(root_path: str, data_file: str):
     return data
 
 
-def load_experiment(root_path: str, reload: bool = False):
+def parse_simulation_experiment(root_path: str, data_file: str):
+    data = {}
+    paths = os.listdir(root_path)
+    if data_file in paths:
+        paths.remove(data_file)
+    for type_path in paths:
+        data[type_path] = {}
+        for part_path in os.listdir(Path(root_path, type_path)):
+            data[type_path][part_path] = {algo: [] for algo in simulation_controllers}
+            for file_name in os.listdir(Path(root_path, type_path, part_path)):
+                if should_ignore(root_path, type_path, part_path, file_name):
+                    continue
+                file_path = Path(root_path, type_path, part_path, file_name)
+                d = np.genfromtxt(file_path, delimiter=",", skip_header=1)
+                with open(file_path) as f:
+                    topic_names = next(csv.reader(f, delimiter=","))
+                assert d.shape[1] == len(topic_names)
+                if int(os.getenv("DEBUG", "0")) == 1:
+                    logger.info(f"{file_name}: {d.shape}")
+                if "dtdiffpgx" in file_name:
+                    data[type_path][part_path][simulation_controllers[6]].append(
+                        (topic_names, d)
+                    )
+                elif "dtdiffpga" in file_name:
+                    data[type_path][part_path][simulation_controllers[5]].append(
+                        (topic_names, d)
+                    )
+                elif "tdipox" in file_name:
+                    data[type_path][part_path][simulation_controllers[4]].append(
+                        (topic_names, d)
+                    )
+                elif "tdipoa" in file_name:
+                    data[type_path][part_path][simulation_controllers[3]].append(
+                        (topic_names, d)
+                    )
+                elif "ddiffpg" in file_name:
+                    data[type_path][part_path][simulation_controllers[2]].append(
+                        (topic_names, d)
+                    )
+                elif "dipo" in file_name:
+                    data[type_path][part_path][simulation_controllers[1]].append(
+                        (topic_names, d)
+                    )
+                elif "consistac" in file_name:
+                    data[type_path][part_path][simulation_controllers[0]].append(
+                        (topic_names, d)
+                    )
+                else:
+                    logger.error("Unknown data file !")
+    return data
+
+
+def load_experiment(root_path: str, reload: bool = False, simulation: bool = False):
     data_file: str = f"{Path(root_path).parts[-1]}.pkl"
     if reload:
         logger.warning(
             "Reloading and parsing data from logs, this might take a while ..."
         )
-        data = parse_experiment(root_path, data_file)
+        data = (
+            parse_simulation_experiment(root_path, data_file)
+            if simulation
+            else parse_experiment(root_path, data_file)
+        )
         with open(Path(root_path, data_file), "wb") as f:
             pickle.dump(data, f)
     else:
@@ -98,11 +154,19 @@ def load_experiment(root_path: str, reload: bool = False):
 def get_data(data, topic_name: str, part_name: str, icr_correction: bool = True):
     out = {}
     for t, d_list in data.items():
-        if d_list and (len(d_list) != 3):
-            # we created only two repetitions for the gradual rotation commands
-            if "small_grass_gradual_" not in part_name:
+        if d_list:
+            expected: int = 0
+            if "small_grass_gradual_" in part_name:
+                if len(d_list) != 2:
+                    expected = 2
+            elif "simulation_" in part_name:
+                if len(d_list) != 1:
+                    expected = 1
+            elif len(d_list) != 3:
+                expected = 3
+            if expected != 0:
                 logger.warning(
-                    f"{part_name}: {t} data contains {len(d_list)} repetitions, but we expect exactly 3 !"
+                    f"{part_name}: {t} data contains {len(d_list)} repetitions, but we expect exactly {expected} !"
                 )
         out[t] = []
         for topic_names, d in d_list:
@@ -673,7 +737,7 @@ def plot_hills_stats(args):
         x.tick_params(axis="y", labelsize=fontsize * fontsize_scale)
         x.set_xticks(hill_part_positions[: len(hill_labels)])
         x.set_xticklabels(hill_labels)
-        x.set_ylim([0.0, 0.4])
+        x.set_ylim([0.0, 0.33])  # 0.4 with goal_dir
     for x in ax:
         x[0, 0].set_ylabel(
             r"$v_{x}$ Absolute Error [$\frac{\mathrm{m}}{\mathrm{s}}$]",
@@ -1719,8 +1783,6 @@ def plot_hills1(args, part: str, full: bool = True):
             for n, pairs in get_data(
                 d, topic_names["linear_cmd"], pt, icr_correction
             ).items():
-                if "agent_goal_dir" == n:
-                    continue
                 x_reference[n] = [x[0] for x, _ in pairs]
                 cmd[n] = extract_data(
                     pairs,
@@ -1740,8 +1802,6 @@ def plot_hills1(args, part: str, full: bool = True):
             for n, pairs in get_data(
                 d, topic_names["linear_odom"], pt, icr_correction
             ).items():
-                if "agent_goal_dir" == n:
-                    continue
                 xy = (
                     pairs
                     if full
@@ -1766,8 +1826,6 @@ def plot_hills1(args, part: str, full: bool = True):
             for n, pairs in get_data(
                 d, topic_names["linear_true"], pt, icr_correction
             ).items():
-                if "agent_goal_dir" == n:
-                    continue
                 xy = (
                     pairs
                     if full
@@ -2827,6 +2885,164 @@ def plot_circles_wheels_scatter(args):
         plt.close()
 
 
+def plot_simulation_wheels_scatter(args):
+    fontsize_scale: float = 1.4
+    scattersize_scale: float = 1.0
+    plot_scale: float = 2.6
+    axes = {
+        simulation_controllers[0]: ((0, 0), (1, 0)),
+        simulation_controllers[1]: ((0, 1), (1, 1)),
+        simulation_controllers[2]: ((2, 0), (3, 0)),
+        simulation_controllers[3]: ((2, 1), (3, 1)),
+        simulation_controllers[4]: ((2, 2), (3, 2)),
+        simulation_controllers[5]: ((2, 3), (3, 3)),
+    }
+    fig, ax = plt.subplots(
+        4,
+        len(simulation_controllers[2:]),
+        figsize=[sz * plot_scale for sz in plt.rcParams["figure.figsize"]],
+    )
+    for x in itertools.chain(*[ax[0, 2:].flat, ax[1, 2:].flat]):
+        x.set_axis_off()
+
+    for tp, d_type in load_experiment(
+        args.path + "/simulation/", args.reload, simulation=True
+    ).items():
+        if tp not in simulation_types:
+            continue
+        for pt, d in d_type.items():
+            cmd = {}
+            speed = {}
+            if int(os.getenv("DEBUG", "0")) == 2:
+                plt.figure(f"debug_{pt}")
+            for n, pairs in get_data(
+                d,
+                simulation_topic_names[
+                    "angular_cmd" if "_cw" in pt or "_ccw" in pt else "linear_cmd"
+                ],
+                pt,
+                icr_correction,
+            ).items():
+                cmd[n] = extract_data(
+                    pairs,
+                    is_reference=True,
+                    tail_offsets=simulation_offsets[tp][pt.replace(tp, "")],
+                )
+            for wheel in ["fl", "fr", "rl", "rr"]:
+                for n, pairs in get_data(
+                    d,
+                    simulation_topic_names[f"wheel_{wheel}_speed"],
+                    pt,
+                    icr_correction,
+                ).items():
+                    speed[n + wheel], _ = extract_data(
+                        pairs,
+                        is_reference=False,
+                        x_reference=cmd[n][1][0],
+                        x_range=cmd[n][1][1],
+                    )
+            for controller in simulation_controllers:
+                if len(speed[controller + "fr"]) != 0:
+                    min_size = np.min(
+                        [
+                            len(speed[controller + "fr"][0][1]),
+                            len(speed[controller + "fl"][0][1]),
+                        ]
+                    )
+                    ax[axes[controller][0]].scatter(
+                        np.concatenate(
+                            [v[1] * 2.0 * np.pi for v in speed[controller + "fr"]]
+                        )[:min_size],
+                        np.concatenate(
+                            [v[1] * 2.0 * np.pi for v in speed[controller + "fl"]]
+                        )[:min_size],
+                        s=scattersize * scattersize_scale,
+                        color=simulation_colors[pt.replace(tp, "")][0],
+                        label=simulation_labels[
+                            simulation_parts.index(pt.replace(tp, ""))
+                        ],
+                    )
+                    min_size = np.min(
+                        [
+                            len(speed[controller + "rr"][0][1]),
+                            len(speed[controller + "rl"][0][1]),
+                        ]
+                    )
+                    ax[axes[controller][1]].scatter(
+                        np.concatenate(
+                            [v[1] * 2.0 * np.pi for v in speed[controller + "rr"]]
+                        )[:min_size],
+                        np.concatenate(
+                            [v[1] * 2.0 * np.pi for v in speed[controller + "rl"]]
+                        )[:min_size],
+                        s=scattersize * scattersize_scale,
+                        color=simulation_colors[pt.replace(tp, "")][0],
+                        label=simulation_labels[
+                            simulation_parts.index(pt.replace(tp, ""))
+                        ],
+                    )
+                    ax[axes[controller][0]].set_title(
+                        simulation_controller_names[
+                            simulation_controllers.index(controller)
+                        ]
+                        + "\nFront Axle",
+                        fontsize=fontsize * fontsize_scale,
+                    )
+                    ax[axes[controller][1]].set_title(
+                        "Rear Axle", fontsize=fontsize * fontsize_scale
+                    )
+
+    for x in itertools.chain(*[x.flat for x in ax]):
+        x.grid(True, which="both", axis="both")
+        x.minorticks_on()
+        x.set_aspect("equal", "box")
+        x.tick_params(axis="x", labelsize=fontsize * fontsize_scale)
+        x.tick_params(axis="y", labelsize=fontsize * fontsize_scale)
+
+    for x in ax[:, 0].flat:
+        x.set_ylabel(
+            r"$\omega_{\text{left}}$ [$\frac{\mathrm{rad}}{\mathrm{s}}$]",
+            fontsize=fontsize * fontsize_scale,
+        )
+    for x in ax[-1, :].flat:
+        x.set_xlabel(
+            r"$\omega_{\text{right}}$ [$\frac{\mathrm{rad}}{\mathrm{s}}$]",
+            fontsize=fontsize * fontsize_scale,
+        )
+    leg = ax[0, -2].legend(
+        ax[0, 0].get_legend_handles_labels()[0],
+        ax[0, 0].get_legend_handles_labels()[1],
+        handlelength=0.5,
+        borderpad=0.05,
+        labelspacing=0.2,
+        fontsize=fontsize * fontsize_scale * 0.85,
+        columnspacing=0.2,
+        handletextpad=0.2,
+        # loc="upper left",
+        # ncol=1,
+        # bbox_to_anchor=(0.0, 0.5),
+        # bbox_transform=fig.transFigure,
+    )
+    for leg_handle in leg.legend_handles:
+        leg_handle.set_sizes([scattersize * scattersize_scale * 100])
+
+    figure_file = Path(
+        args.path,
+        "images",
+        f"simulation_wheels_scatter.{file_format}",
+    )
+    fig.tight_layout(w_pad=-25)
+    fig.savefig(
+        fname=figure_file.as_posix(),
+        format=file_format,
+        bbox_inches="tight",
+        pad_inches=0.0,
+    )
+    logger.info(f"saved to: {figure_file}")
+    if not args.show:
+        plt.close()
+
+
 if __name__ == "__main__":
     import argparse
 
@@ -2859,6 +3075,7 @@ if __name__ == "__main__":
     parser.add_argument("--autonomy-gps1", action="store_true", default=False)
     parser.add_argument("--autonomy-gps1-3d", action="store_true", default=False)
     parser.add_argument("--all", action="store_true", default=False)
+    parser.add_argument("--simulation", action="store_true", default=False)
     args = parser.parse_args()
 
     hill_types: List[str] = [
@@ -2877,6 +3094,7 @@ if __name__ == "__main__":
     ]
     circle_types: List[str] = ["circle_inclined", "circle_small_grass"]
     autonomy_types: List[str] = ["autonomy"]
+    simulation_types: List[str] = ["simulation"]
     hill_parts: List[str] = [
         "_forward",
         "_backward",
@@ -2886,7 +3104,17 @@ if __name__ == "__main__":
     rotation_parts: List[str] = ["_cw", "_ccw"]
     circle_parts: List[str] = ["_cw", "_backward_cw", "_ccw", "_backward_ccw"]
     autonomy_parts: List[str] = ["_a", "_b", "_c"]
+    simulation_parts: List[str] = ["_forward", "_backward", "_cw", "_ccw"]
     controllers: List[str] = ["agent_goal", "agent_goal_dir", "kinematics"]
+    simulation_controllers: List[str] = [
+        # "consistac",
+        "dipo",
+        "ddiffpg",
+        "tdipoa",
+        "tdipox",
+        "dtdiffpga",
+        "dtdiffpgx",
+    ]
 
     icr_correction: bool = True
     icr_coefficient: float = 1 / 0.655
@@ -2914,6 +3142,12 @@ if __name__ == "__main__":
         controllers[1]: (c1[1], c2[1]),
         controllers[2]: (c1[2], c2[2]),
     }
+    simulation_colors = {
+        simulation_parts[0]: (c1[0], c2[0]),
+        simulation_parts[1]: (c1[1], c2[1]),
+        simulation_parts[2]: (c1[2], c2[2]),
+        simulation_parts[3]: (c1[3], c2[3]),
+    }
 
     file_format: str = "png"
     linewidth: float = 2.0
@@ -2937,6 +3171,12 @@ if __name__ == "__main__":
     hill_labels: List[str] = ["+", "-"]
     rotation_labels: List[str] = ["-", "+"]
     circle_labels: List[str] = ["+\n-", "-\n-", "+\n+", "-\n+"]
+    simulation_labels: List[str] = [
+        "Forward",
+        "Backward",
+        "Clockwise",
+        "Counter-Clockwise",
+    ]
     hill_names: List[str] = ["Short", "Sequence", "Long", "Sideways"]
     rotation_names: List[str] = [
         "Floor",
@@ -2946,6 +3186,14 @@ if __name__ == "__main__":
         "Grass/Soil*",
     ]
     circle_names: List[str] = ["Inclined on Hill", "Level on Grass/Soil"]
+    simulation_controller_names: List[str] = [
+        "DIPO",
+        "DDiffPG",
+        "TDIPO (adaLN)*",
+        "TDIPO (X-ATTN)*",
+        "DTDiffPG (adaLN)*",
+        "DTDiffPG (X-ATTN)*",
+    ]
 
     # (2.0, 0.7)
     hill_offsets = {
@@ -3016,12 +3264,22 @@ if __name__ == "__main__":
             circle_parts[3]: (7.1, 0.1),
         },
     }
+    simulation_offsets = {
+        simulation_types[0]: {
+            simulation_parts[0]: (0.001, 0.001),
+            simulation_parts[1]: (0.001, 0.0),
+            simulation_parts[2]: (0.001, 0.001),
+            simulation_parts[3]: (0.001, 0.001),
+        }
+    }
 
     robot_prefix: str = "/orpheusxr_1"
     chassis_prefix: str = "/chassis"
     sensors_prefix: str = "/sensors"
     localization_prefix: str = "/localization"
     gps_prefix: str = "/gps_tools"
+    simulation_robot_prefix: str = "/orpheusxr_2"
+    simulation_prefix: str = "/mujoco"
     topic_names = {
         "linear_true": robot_prefix + chassis_prefix + "/gnss_velocity/ground",
         "linear_cmd": robot_prefix + chassis_prefix + "/cmd_vel/linear/x",
@@ -3082,6 +3340,34 @@ if __name__ == "__main__":
         "goal_pose_y": robot_prefix + "/goal_pose/pose/position/y",
         "goal_pose_yaw": robot_prefix + "/goal_pose/pose/orientation/yaw",
     }
+    simulation_topic_names = {
+        "linear_cmd": simulation_robot_prefix + chassis_prefix + "/cmd_vel/linear/x",
+        "angular_cmd": simulation_robot_prefix + chassis_prefix + "/cmd_vel/angular/z",
+        "wheel_fl_speed": simulation_robot_prefix
+        + simulation_prefix
+        + "/left_side/front_wheel_speed/data",
+        "wheel_fl_torque": simulation_robot_prefix
+        + simulation_prefix
+        + "/left_side/front_wheel_torque/data",
+        "wheel_fr_speed": simulation_robot_prefix
+        + simulation_prefix
+        + "/right_side/front_wheel_speed/data",
+        "wheel_fr_torque": simulation_robot_prefix
+        + simulation_prefix
+        + "/right_side/front_wheel_torque/data",
+        "wheel_rl_speed": simulation_robot_prefix
+        + simulation_prefix
+        + "/left_side/rear_wheel_speed/data",
+        "wheel_rl_torque": simulation_robot_prefix
+        + simulation_prefix
+        + "/left_side/rear_wheel_torque/data",
+        "wheel_rr_speed": simulation_robot_prefix
+        + simulation_prefix
+        + "/right_side/rear_wheel_speed/data",
+        "wheel_rr_torque": simulation_robot_prefix
+        + simulation_prefix
+        + "/right_side/rear_wheel_torque/data",
+    }
 
     args_stats = deepcopy(args)
     args_stats.reload = False
@@ -3108,6 +3394,7 @@ if __name__ == "__main__":
         plot_autonomy_gps(args_stats)
         plot_autonomy_gps1(args_stats, is_3d=False)
         plot_autonomy_gps1(args_stats, is_3d=True)
+        plot_simulation_wheels_scatter(args_stats)
     else:
         if args.hills:
             plot_hills(args)
@@ -3150,11 +3437,13 @@ if __name__ == "__main__":
         if args.circles_gps1:
             plot_circles_gps1(args_stats, circle_types[0] + circle_parts[0], 0)
         if args.autonomy_gps:
-            plot_autonomy_gps(args_stats)
+            plot_autonomy_gps(args)
         if args.autonomy_gps1:
             plot_autonomy_gps1(args_stats, is_3d=False)
         if args.autonomy_gps1_3d:
             plot_autonomy_gps1(args_stats, is_3d=True)
+        if args.simulation:
+            plot_simulation_wheels_scatter(args)
 
     if args.show:
         plt.show()
