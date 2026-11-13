@@ -3043,6 +3043,117 @@ def plot_simulation_wheels_scatter(args):
         plt.close()
 
 
+def plot_rotations_wheels_scatter1(args, type: str):
+    fontsize_scale: float = 1.0
+    scattersize_scale: float = 1.0
+    plot_scale: float = 1.0
+    fig, ax = plt.subplots(
+        2,
+        2,
+        figsize=[sz * plot_scale for sz in plt.rcParams["figure.figsize"]],
+    )
+
+    for tp, d_type in load_experiment(args.path + "/rotation/", args.reload).items():
+        if tp != type:
+            continue
+        for pt, d in d_type.items():
+            cmd = {}
+            velocity = {}
+            for n, pairs in get_data(
+                d, topic_names["angular_cmd"], pt, icr_correction
+            ).items():
+                cmd[n] = extract_data(
+                    pairs,
+                    is_reference=True,
+                    tail_offsets=rotation_offsets[tp][pt.replace(tp, "")],
+                )
+            for i, wheel in enumerate(["fl", "fr", "rl", "rr"]):
+                for n, pairs in get_data(
+                    d, topic_names[f"wheel_{wheel}_velocity"], pt, icr_correction
+                ).items():
+                    velocity[n + wheel], _ = extract_data(
+                        pairs,
+                        is_reference=False,
+                        x_reference=cmd[n][1][0],
+                        x_range=cmd[n][1][1],
+                    )
+            for controller in controllers:
+                if len(velocity[controller + "fr"]) != 0:
+                    ax[0, rotation_parts.index(pt.replace(tp, ""))].scatter(
+                        np.concatenate([v[1] for v in velocity[controller + "fr"]]),
+                        np.concatenate([v[1] for v in velocity[controller + "fl"]]),
+                        s=scattersize * scattersize_scale,
+                        color=colors[controller][0],
+                        label=controller_labels[controllers.index(controller)],
+                    )
+                    ax[1, rotation_parts.index(pt.replace(tp, ""))].scatter(
+                        np.concatenate([v[1] for v in velocity[controller + "rr"]]),
+                        np.concatenate([v[1] for v in velocity[controller + "rl"]]),
+                        s=scattersize * scattersize_scale,
+                        color=colors[controller][0],
+                        label=controller_labels[controllers.index(controller)],
+                    )
+            ax[0, rotation_parts.index(pt.replace(tp, ""))].set_title(
+                rotation_part_names[rotation_parts.index(pt.replace(tp, ""))]
+                + "\nFront Axle",
+                fontsize=fontsize * fontsize_scale,
+            )
+            ax[1, rotation_parts.index(pt.replace(tp, ""))].set_title(
+                "Rear Axle", fontsize=fontsize * fontsize_scale
+            )
+
+    for x in itertools.chain(*[x.flat for x in ax]):
+        x.grid(True, which="both", axis="both")
+        x.minorticks_on()
+        x.set_aspect("equal", "box")
+        x.tick_params(axis="x", labelsize=fontsize * fontsize_scale)
+        x.tick_params(axis="y", labelsize=fontsize * fontsize_scale)
+        axmax = np.max(np.abs(x.get_xlim() + x.get_ylim()))
+        print(f"{axmax=}")
+        x.set_xlim([-axmax, axmax])
+        x.set_ylim([-axmax, axmax])
+
+    for x in ax[:, 0].flat:
+        x.set_ylabel(
+            r"$\omega_{\text{left}}$ [$\frac{\mathrm{rad}}{\mathrm{s}}$]",
+            fontsize=fontsize * fontsize_scale,
+        )
+    for x in ax[-1, :].flat:
+        x.set_xlabel(
+            r"$\omega_{\text{right}}$ [$\frac{\mathrm{rad}}{\mathrm{s}}$]",
+            fontsize=fontsize * fontsize_scale,
+        )
+
+    leg = ax[1, 1].legend(
+        handlelength=0.5,
+        borderpad=0.05,
+        labelspacing=0.2,
+        fontsize=fontsize * fontsize_scale * 0.75,
+        columnspacing=0.2,
+        handletextpad=0.2,
+        # loc="upper left",
+        # ncol=1,
+        # bbox_to_anchor=(0.0, 0.5),
+        # bbox_transform=fig.transFigure,
+    )
+    for leg_handle in leg.legend_handles:
+        leg_handle.set_sizes([scattersize * scattersize_scale * 20])
+
+    figure_file = Path(
+        args.path, "images", f"rotations_{type}_wheels_scatter1.{file_format}"
+    )
+    fig.tight_layout()
+    fig.savefig(
+        fname=figure_file.as_posix(),
+        format=file_format,
+        bbox_inches="tight",
+        pad_inches=0.0,
+    )
+    logger.info(f"saved to: {figure_file}")
+    if not args.show:
+        plt.close()
+
+
 if __name__ == "__main__":
     import argparse
 
@@ -3064,6 +3175,9 @@ if __name__ == "__main__":
     parser.add_argument("--rotations-wheels1", action="store_true", default=False)
     parser.add_argument(
         "--rotations-wheels-scatter", action="store_true", default=False
+    )
+    parser.add_argument(
+        "--rotations-wheels-scatter1", action="store_true", default=False
     )
     parser.add_argument("--circles-wheels", action="store_true", default=False)
     parser.add_argument("--circles-wheels-scatter", action="store_true", default=False)
@@ -3185,6 +3299,7 @@ if __name__ == "__main__":
         "Grass/Soil",
         "Grass/Soil*",
     ]
+    rotation_part_names: List[str] = ["Clockwise", "Counter-Clockwise"]
     circle_names: List[str] = ["Inclined on Hill", "Level on Grass/Soil"]
     simulation_controller_names: List[str] = [
         "DIPO",
@@ -3383,6 +3498,7 @@ if __name__ == "__main__":
         plot_rotations_wheels(args_stats)
         plot_rotations_wheels1(args, rotation_types[3] + rotation_parts[0], full=True)
         plot_rotations_wheels_scatter(args_stats)
+        plot_rotations_wheels_scatter1(args_stats, rotation_types[1])
         plot_rotations_gps(args_stats)
         plot_circles(args)
         plot_circles_stats(args_stats)
@@ -3416,6 +3532,8 @@ if __name__ == "__main__":
             plot_rotations_wheels(args_stats)
         if args.rotations_wheels_scatter:
             plot_rotations_wheels_scatter(args_stats)
+        if args.rotations_wheels_scatter1:
+            plot_rotations_wheels_scatter1(args_stats, rotation_types[1])
         if args.rotations_wheels1:
             plot_rotations_wheels1(
                 args_stats, rotation_types[3] + rotation_parts[0], full=True
