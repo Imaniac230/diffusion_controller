@@ -254,6 +254,7 @@ def plot_hills(args):
             continue
         for pt, d in d_type.items():
             x_reference = {}
+            linear_ground, linear_down = {}, {}
             for n, pairs in get_data(
                 d, topic_names["linear_cmd"], pt, icr_correction
             ).items():
@@ -267,17 +268,13 @@ def plot_hills(args):
                     x_relative=x_relative,
                 )
             for n, pairs in get_data(
-                d, topic_names["linear_true"], pt, icr_correction
+                d, topic_names["linear_ground"], pt, icr_correction
             ).items():
-                plot(
-                    ax=ax[hill_types.index(tp)][axes[pt.replace(tp, "")]],
-                    xy=pairs,
-                    color=colors[n][0],
-                    label=n + " true",
-                    linewidth=linewidth,
-                    x_relative=x_relative,
-                    x_reference=x_reference[n],
-                )
+                linear_ground[n] = pairs
+            for n, pairs in get_data(
+                d, topic_names["linear_down"], pt, icr_correction
+            ).items():
+                linear_down[n] = pairs
             # for n, pairs in get_data(
             #     d, topic_names["linear_odom"], pt, icr_correction
             # ).items():
@@ -291,6 +288,20 @@ def plot_hills(args):
             #         x_relative=x_relative,
             #         x_reference=x_reference[n],
             #     )
+            for n in reversed(controllers):
+                pairs = [
+                    (g[0], np.sqrt((g[1] ** 2) + (d[1] ** 2)) * np.sign(g[1]))
+                    for g, d in zip(linear_ground[n], linear_down[n])
+                ]
+                plot(
+                    ax=ax[hill_types.index(tp)][axes[pt.replace(tp, "")]],
+                    xy=pairs,
+                    color=colors[n][0],
+                    label=n + " true",
+                    linewidth=linewidth,
+                    x_relative=x_relative,
+                    x_reference=x_reference[n],
+                )
 
         fig[hill_types.index(tp)].suptitle(tp)
 
@@ -352,7 +363,7 @@ def plot_rotations(args):
                     x_relative=x_relative,
                 )
             for n, pairs in get_data(
-                d, topic_names["angular_true"], pt, icr_correction
+                d, topic_names["angular_imu"], pt, icr_correction
             ).items():
                 plot(
                     ax=ax[rotation_types.index(tp)][axes[pt.replace(tp, "")]],
@@ -433,6 +444,7 @@ def plot_circles(args):
             continue
         for pt, d in d_type.items():
             x_reference = {}
+            linear_ground, linear_down = {}, {}
             for n, pairs in get_data(
                 d, topic_names["linear_cmd"], pt, icr_correction
             ).items():
@@ -446,17 +458,13 @@ def plot_circles(args):
                     x_relative=x_relative,
                 )
             for n, pairs in get_data(
-                d, topic_names["linear_true"], pt, icr_correction
+                d, topic_names["linear_ground"], pt, icr_correction
             ).items():
-                plot(
-                    ax=ax_l[circle_types.index(tp)][axes[pt.replace(tp, "")]],
-                    xy=pairs,
-                    color=colors[n][0],
-                    label=n + " true",
-                    linewidth=linewidth,
-                    x_relative=x_relative,
-                    x_reference=x_reference[n],
-                )
+                linear_ground[n] = pairs
+            for n, pairs in get_data(
+                d, topic_names["linear_down"], pt, icr_correction
+            ).items():
+                linear_down[n] = pairs
             # for n, pairs in get_data(
             #     d, topic_names["linear_odom"], pt, icr_correction
             # ).items():
@@ -470,6 +478,20 @@ def plot_circles(args):
             #         x_relative=x_relative,
             #         x_reference=x_reference[n],
             #     )
+            for n in reversed(controllers):
+                pairs = [
+                    (g[0], np.sqrt((g[1] ** 2) + (d[1] ** 2)) * np.sign(g[1]))
+                    for g, d in zip(linear_ground[n], linear_down[n])
+                ]
+                plot(
+                    ax=ax_l[circle_types.index(tp)][axes[pt.replace(tp, "")]],
+                    xy=pairs,
+                    color=colors[n][0],
+                    label=n + " true",
+                    linewidth=linewidth,
+                    x_relative=x_relative,
+                    x_reference=x_reference[n],
+                )
 
             x_reference = {}
             for n, pairs in get_data(
@@ -485,7 +507,7 @@ def plot_circles(args):
                     x_relative=x_relative,
                 )
             for n, pairs in get_data(
-                d, topic_names["angular_true"], pt, icr_correction
+                d, topic_names["angular_imu"], pt, icr_correction
             ).items():
                 plot(
                     ax=ax_a[circle_types.index(tp)][axes[pt.replace(tp, "")]],
@@ -653,6 +675,7 @@ def plot_hills_stats(args):
             if pt.replace(tp, "") not in hill_parts:
                 continue
             cmd, actual = {}, {}
+            linear_ground, linear_down = {}, {}
             if int(os.getenv("DEBUG", "0")) == 2:
                 plt.figure(f"debug_{pt}")
             for n, pairs in get_data(
@@ -664,18 +687,34 @@ def plot_hills_stats(args):
                     tail_offsets=hill_offsets[tp][pt.replace(tp, "")],
                 )
             for n, pairs in get_data(
-                d, topic_names["linear_true"], pt, icr_correction
+                d, topic_names["linear_ground"], pt, icr_correction
             ).items():
-                actual[n] = extract_data(
+                linear_ground[n] = extract_data(
                     pairs,
                     is_reference=False,
                     x_reference=cmd[n][1][0],
                     x_range=cmd[n][1][1],
                 )
+            for n, pairs in get_data(
+                d, topic_names["linear_down"], pt, icr_correction
+            ).items():
+                linear_down[n] = extract_data(
+                    pairs,
+                    is_reference=False,
+                    x_reference=cmd[n][1][0],
+                    x_range=cmd[n][1][1],
+                )
+            actual = {
+                algo: [
+                    (g[0], np.sqrt((g[1] ** 2) + (d[1] ** 2)) * np.sign(g[1]))
+                    for g, d in zip(linear_ground[algo][0], linear_down[algo][0])
+                ]
+                for algo in controllers
+            }
             diff = {
                 pt.replace(tp, ""): {
                     algo: np.mean(
-                        process_data(cmd[algo][0], actual[algo][0], interpolation, pt),
+                        process_data(cmd[algo][0], actual[algo], interpolation, pt),
                         axis=-1,
                         keepdims=True,
                     )
@@ -737,7 +776,7 @@ def plot_hills_stats(args):
         x.tick_params(axis="y", labelsize=fontsize * fontsize_scale)
         x.set_xticks(hill_part_positions[: len(hill_labels)])
         x.set_xticklabels(hill_labels)
-        x.set_ylim([0.0, 0.33])  # 0.4 with goal_dir
+        x.set_ylim([0.0, 0.29])  # 0.4 with goal_dir
     for x in ax:
         x[0, 0].set_ylabel(
             r"$v_{x}$ Absolute Error [$\frac{\mathrm{m}}{\mathrm{s}}$]",
@@ -828,7 +867,7 @@ def plot_rotations_stats(args):
                     tail_offsets=rotation_offsets[tp][pt.replace(tp, "")],
                 )
             for n, pairs in get_data(
-                d, topic_names["angular_true"], pt, icr_correction
+                d, topic_names["angular_imu"], pt, icr_correction
             ).items():
                 actual[n] = extract_data(
                     pairs,
@@ -968,6 +1007,7 @@ def plot_circles_stats(args):
             if pt.replace(tp, "") not in circle_parts:
                 continue
             cmd_linear, actual_linear = {}, {}
+            linear_ground, linear_down = {}, {}
             cmd_angular, actual_angular = {}, {}
             if int(os.getenv("DEBUG", "0")) == 2:
                 plt.figure(f"debug_{pt}")
@@ -980,20 +1020,36 @@ def plot_circles_stats(args):
                     tail_offsets=circle_offsets[tp][pt.replace(tp, "")],
                 )
             for n, pairs in get_data(
-                d, topic_names["linear_true"], pt, icr_correction
+                d, topic_names["linear_ground"], pt, icr_correction
             ).items():
-                actual_linear[n] = extract_data(
+                linear_ground[n] = extract_data(
                     pairs,
                     is_reference=False,
                     x_reference=cmd_linear[n][1][0],
                     x_range=cmd_linear[n][1][1],
                 )
+            for n, pairs in get_data(
+                d, topic_names["linear_down"], pt, icr_correction
+            ).items():
+                linear_down[n] = extract_data(
+                    pairs,
+                    is_reference=False,
+                    x_reference=cmd_linear[n][1][0],
+                    x_range=cmd_linear[n][1][1],
+                )
+            actual_linear = {
+                algo: [
+                    (g[0], np.sqrt((g[1] ** 2) + (d[1] ** 2)) * np.sign(g[1]))
+                    for g, d in zip(linear_ground[algo][0], linear_down[algo][0])
+                ]
+                for algo in controllers
+            }
             diff = {
                 pt.replace(tp, ""): {
                     algo: np.mean(
                         process_data(
                             cmd_linear[algo][0],
-                            actual_linear[algo][0],
+                            actual_linear[algo],
                             interpolation,
                             pt.replace("_cw", ""),
                         ),
@@ -1016,7 +1072,7 @@ def plot_circles_stats(args):
                     tail_offsets=circle_offsets[tp][pt.replace(tp, "")],
                 )
             for n, pairs in get_data(
-                d, topic_names["angular_true"], pt, icr_correction
+                d, topic_names["angular_imu"], pt, icr_correction
             ).items():
                 actual_angular[n] = extract_data(
                     pairs,
@@ -1780,6 +1836,7 @@ def plot_hills1(args, part: str, full: bool = True):
                 continue
             cmd = {}
             x_reference = {}
+            linear_ground, linear_down = {}, {}
             for n, pairs in get_data(
                 d, topic_names["linear_cmd"], pt, icr_correction
             ).items():
@@ -1824,9 +1881,9 @@ def plot_hills1(args, part: str, full: bool = True):
                     zorder=1,
                 )
             for n, pairs in get_data(
-                d, topic_names["linear_true"], pt, icr_correction
+                d, topic_names["linear_ground"], pt, icr_correction
             ).items():
-                xy = (
+                linear_ground[n] = (
                     pairs
                     if full
                     else extract_data(
@@ -1836,6 +1893,24 @@ def plot_hills1(args, part: str, full: bool = True):
                         x_range=cmd[n][1][1],
                     )[0]
                 )
+            for n, pairs in get_data(
+                d, topic_names["linear_down"], pt, icr_correction
+            ).items():
+                linear_down[n] = (
+                    pairs
+                    if full
+                    else extract_data(
+                        pairs,
+                        is_reference=False,
+                        x_reference=cmd[n][1][0],
+                        x_range=cmd[n][1][1],
+                    )[0]
+                )
+            for n in reversed(controllers):
+                xy = [
+                    (g[0], np.sqrt((g[1] ** 2) + (d[1] ** 2)) * np.sign(g[1]))
+                    for g, d in zip(linear_ground[n], linear_down[n])
+                ]
                 plot(
                     ax=ax[0],
                     xy=xy,
@@ -1870,7 +1945,6 @@ def plot_hills1(args, part: str, full: bool = True):
     )
     for leg_line in leg.get_lines():
         leg_line.set_linewidth(linewidth * linewidth_scale * 1.25)
-    # ax[0].set_xlim([1.5, 18.0])
     ax[0].set_xlim([1.0, 36.0])
 
     figure_file = Path(args.path, "images", f"hills1_{part}.{file_format}")
@@ -2050,6 +2124,7 @@ def plot_circles_stats_merged(args):
             if pt.replace(tp, "") not in circle_parts:
                 continue
             cmd_linear, actual_linear = {}, {}
+            linear_ground, linear_down = {}, {}
             cmd_angular, actual_angular = {}, {}
             if int(os.getenv("DEBUG", "0")) == 2:
                 plt.figure(f"debug_{pt}")
@@ -2062,20 +2137,36 @@ def plot_circles_stats_merged(args):
                     tail_offsets=circle_offsets[tp][pt.replace(tp, "")],
                 )
             for n, pairs in get_data(
-                d, topic_names["linear_true"], pt, icr_correction
+                d, topic_names["linear_ground"], pt, icr_correction
             ).items():
-                actual_linear[n] = extract_data(
+                linear_ground[n] = extract_data(
                     pairs,
                     is_reference=False,
                     x_reference=cmd_linear[n][1][0],
                     x_range=cmd_linear[n][1][1],
                 )
+            for n, pairs in get_data(
+                d, topic_names["linear_down"], pt, icr_correction
+            ).items():
+                linear_down[n] = extract_data(
+                    pairs,
+                    is_reference=False,
+                    x_reference=cmd_linear[n][1][0],
+                    x_range=cmd_linear[n][1][1],
+                )
+            actual_linear = {
+                algo: [
+                    (g[0], np.sqrt((g[1] ** 2) + (d[1] ** 2)) * np.sign(g[1]))
+                    for g, d in zip(linear_ground[algo][0], linear_down[algo][0])
+                ]
+                for algo in controllers
+            }
             diff = {
                 pt.replace(tp, ""): {
                     algo: np.mean(
                         process_data(
                             cmd_linear[algo][0],
-                            actual_linear[algo][0],
+                            actual_linear[algo],
                             interpolation,
                             pt.replace("_cw", ""),
                         ),
@@ -2098,7 +2189,7 @@ def plot_circles_stats_merged(args):
                     tail_offsets=circle_offsets[tp][pt.replace(tp, "")],
                 )
             for n, pairs in get_data(
-                d, topic_names["angular_true"], pt, icr_correction
+                d, topic_names["angular_imu"], pt, icr_correction
             ).items():
                 actual_angular[n] = extract_data(
                     pairs,
@@ -3396,12 +3487,13 @@ if __name__ == "__main__":
     simulation_robot_prefix: str = "/orpheusxr_2"
     simulation_prefix: str = "/mujoco"
     topic_names = {
-        "linear_true": robot_prefix + chassis_prefix + "/gnss_velocity/ground",
+        "linear_ground": robot_prefix + chassis_prefix + "/gnss_velocity/ground",
+        "linear_down": robot_prefix + chassis_prefix + "/gnss_velocity/down",
         "linear_cmd": robot_prefix + chassis_prefix + "/cmd_vel/linear/x",
         "linear_odom": robot_prefix
         + localization_prefix
         + "/ekf/odometry/local/twist/twist/linear/x",
-        "angular_true": robot_prefix
+        "angular_imu": robot_prefix
         + sensors_prefix
         + "/xsens_integrated/imu/angular_velocity/z",
         "angular_cmd": robot_prefix + chassis_prefix + "/cmd_vel/angular/z",
@@ -3454,6 +3546,13 @@ if __name__ == "__main__":
         "goal_pose_x": robot_prefix + "/goal_pose/pose/position/x",
         "goal_pose_y": robot_prefix + "/goal_pose/pose/position/y",
         "goal_pose_yaw": robot_prefix + "/goal_pose/pose/orientation/yaw",
+        "roll": robot_prefix
+        + sensors_prefix
+        + "/xsens_integrated/imu/orientation/roll",
+        "pitch": robot_prefix
+        + sensors_prefix
+        + "/xsens_integrated/imu/orientation/pitch",
+        "yaw": robot_prefix + sensors_prefix + "/xsens_integrated/imu/orientation/yaw",
     }
     simulation_topic_names = {
         "linear_cmd": simulation_robot_prefix + chassis_prefix + "/cmd_vel/linear/x",
