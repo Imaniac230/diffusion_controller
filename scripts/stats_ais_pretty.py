@@ -378,6 +378,18 @@ def plot(
             ax.fill_between(x, y_mean - y_std, y_mean + y_std, color=color, alpha=alpha)
 
 
+def plot_equivalence_line(ax, x, linewidth: float):
+    ylim = ax.get_ylim()
+    ax.plot(
+        [x, x],
+        [(0.1 if ylim[0] > 0 else 10) * ylim[0], 10 * ylim[1]],
+        color="k",
+        linewidth=linewidth,
+        linestyle=":",
+    )
+    ax.set_ylim(ylim)
+
+
 def parse_and_plot(
     args,
     ax,
@@ -405,6 +417,7 @@ def parse_and_plot(
         yx_std, ya_std, ym_std, yl_std = [], [], [], []
         ###
         algo_name: str = ""
+        equivalence_step: int = 0
         for idx, cfg in enumerate(d["cfg"]):
             algo_name = cfg.algo.name
             num_envs = cfg.eval_num_envs if data_type == "eval" else cfg.num_envs
@@ -433,6 +446,7 @@ def parse_and_plot(
                     else:
                         xa.append(np.array(x))
                         ya.append(np.array(y))
+                    equivalence_step = cfg.max_step / cfg.algo.horizon_len
                 else:
                     if is_primary:
                         x_xattn.append(np.array(x))
@@ -440,6 +454,7 @@ def parse_and_plot(
                     else:
                         xx.append(np.array(x))
                         yx.append(np.array(y))
+                    equivalence_step = cfg.max_step / cfg.algo.horizon_len
 
         if algo_name in algo_names[2:]:
             if ((num_seeds != 0) and (num_seeds != len(y_ltt))) or (
@@ -566,6 +581,8 @@ def parse_and_plot(
             linewidth=linewidth,
             split=args.split,
         )
+        if equivalence_step != 0:
+            plot_equivalence_line(ax=ax, x=equivalence_step, linewidth=linewidth)
         plot(
             ax=ax,
             x=x_xattn,
@@ -613,6 +630,8 @@ def parse_and_plot(
             split=args.split,
             linestyle="--",
         )
+        if equivalence_step != 0:
+            plot_equivalence_line(ax=ax, x=equivalence_step, linewidth=linewidth)
         plot(
             ax=ax,
             x=xx,
@@ -1129,6 +1148,7 @@ def plot_combined4(args):
     ax[-1, 1].set_xlabel("Training Steps", fontsize=fontsize * fontsize_scale)
 
     ax[axes["returns"]].set_ylim([-600, 750])
+    ax[axes["goals"]].set_ylim(bottom=0.002)
 
     filter_str: str = ""
     if ema_beta is not None:
