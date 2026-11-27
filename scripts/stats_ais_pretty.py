@@ -713,7 +713,7 @@ def plot_returns(args):
     ax.tick_params(axis="y", labelsize=fontsize)
     ax.xaxis.set_major_formatter(EngFormatter())
     ax.set_ylabel("Return", fontsize=fontsize)
-    ax.set_xlabel("Training Steps", fontsize=fontsize)
+    ax.set_xlabel("Exploration Steps", fontsize=fontsize)
 
     # save the figure to file
     figure_file = Path(
@@ -813,7 +813,7 @@ def plot_grads(args):
     ax[1].set_ylabel("Critic Grad Norm", fontsize=fontsize)
     ax[2].set_ylabel("Dynamic Grad Norm", fontsize=fontsize)
     ax[3].set_ylabel("Embedding Grad Norm", fontsize=fontsize)
-    ax[-1].set_xlabel("Training Steps", fontsize=fontsize)
+    ax[-1].set_xlabel("Exploration Steps", fontsize=fontsize)
 
     # save the figure to file
     figure_file = Path(
@@ -869,7 +869,7 @@ def plot_times(args):
     ax.tick_params(axis="y", labelsize=fontsize * fontsize_scale)
     ax.xaxis.set_major_formatter(EngFormatter())
     ax.set_ylabel("Total Time [hours]", fontsize=fontsize * fontsize_scale)
-    ax.set_xlabel("Training Steps", fontsize=fontsize * fontsize_scale)
+    ax.set_xlabel("Exploration Steps", fontsize=fontsize * fontsize_scale)
 
     # save the figure to file
     figure_file = Path(
@@ -922,7 +922,7 @@ def plot_actions(args):
     ax.tick_params(axis="y", labelsize=fontsize)
     ax.xaxis.set_major_formatter(EngFormatter())
     ax.set_ylabel("Action", fontsize=fontsize)
-    ax.set_xlabel("Training Steps", fontsize=fontsize)
+    ax.set_xlabel("Exploration Steps", fontsize=fontsize)
 
     # save the figure to file
     figure_file = Path(
@@ -977,7 +977,7 @@ def plot_lengths(args):
     ax.tick_params(axis="y", labelsize=fontsize)
     ax.xaxis.set_major_formatter(EngFormatter())
     ax.set_ylabel("Episode Length", fontsize=fontsize)
-    ax.set_xlabel("Training Steps", fontsize=fontsize)
+    ax.set_xlabel("Exploration Steps", fontsize=fontsize)
 
     # save the figure to file
     figure_file = Path(
@@ -1033,7 +1033,7 @@ def plot_goals(args):
     ax.tick_params(axis="y", labelsize=fontsize)
     ax.xaxis.set_major_formatter(EngFormatter())
     ax.set_ylabel("Successful Goals", fontsize=fontsize)
-    ax.set_xlabel("Training Steps", fontsize=fontsize)
+    ax.set_xlabel("Exploration Steps", fontsize=fontsize)
 
     # save the figure to file
     figure_file = Path(
@@ -1127,10 +1127,10 @@ def plot_combined4(args):
         x.xaxis.set_major_formatter(EngFormatter())
     # if not args.split:
     #     leg = ax[axes["goals"]].legend(
-    #         handlelength=0.5,
+    #         # handlelength=0.5,
     #         borderpad=0.05,
     #         labelspacing=0.2,
-    #         fontsize=fontsize * fontsize_scale * 0.75,
+    #         fontsize=fontsize * fontsize_scale * 0.8,
     #         columnspacing=0.2,
     #         handletextpad=0.2,
     #         loc="lower right",
@@ -1144,8 +1144,8 @@ def plot_combined4(args):
     ax[axes["actions"]].set_ylabel("Action", fontsize=fontsize * fontsize_scale)
     ax[axes["lengths"]].set_ylabel("Episode Length", fontsize=fontsize * fontsize_scale)
     ax[axes["goals"]].set_ylabel("Successful Goals", fontsize=fontsize * fontsize_scale)
-    ax[-1, 0].set_xlabel("Training Steps", fontsize=fontsize * fontsize_scale)
-    ax[-1, 1].set_xlabel("Training Steps", fontsize=fontsize * fontsize_scale)
+    ax[-1, 0].set_xlabel("Exploration Steps", fontsize=fontsize * fontsize_scale)
+    ax[-1, 1].set_xlabel("Exploration Steps", fontsize=fontsize * fontsize_scale)
 
     ax[axes["returns"]].set_ylim([-600, 750])
     ax[axes["goals"]].set_ylim(bottom=0.002)
@@ -1271,8 +1271,8 @@ def plot_combined2(args):
     ax2[axes["goals"]].set_ylabel(
         "Successful Goals", fontsize=fontsize * fontsize_scale
     )
-    ax2[0].set_xlabel("Training Steps", fontsize=fontsize * fontsize_scale)
-    ax2[1].set_xlabel("Training Steps", fontsize=fontsize * fontsize_scale)
+    ax2[0].set_xlabel("Exploration Steps", fontsize=fontsize * fontsize_scale)
+    ax2[1].set_xlabel("Exploration Steps", fontsize=fontsize * fontsize_scale)
 
     ax1[axes["returns"]].set_ylim([-600, 750])
 

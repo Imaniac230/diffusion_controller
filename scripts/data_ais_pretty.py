@@ -2983,17 +2983,18 @@ def plot_simulation_wheels_scatter(args):
     axes = {
         simulation_controllers[0]: ((0, 0), (1, 0)),
         simulation_controllers[1]: ((0, 1), (1, 1)),
-        simulation_controllers[2]: ((2, 0), (3, 0)),
-        simulation_controllers[3]: ((2, 1), (3, 1)),
-        simulation_controllers[4]: ((2, 2), (3, 2)),
-        simulation_controllers[5]: ((2, 3), (3, 3)),
+        simulation_controllers[2]: ((0, 2), (1, 2)),
+        simulation_controllers[3]: ((2, 0), (3, 0)),
+        simulation_controllers[4]: ((2, 1), (3, 1)),
+        simulation_controllers[5]: ((2, 2), (3, 2)),
+        simulation_controllers[6]: ((2, 3), (3, 3)),
     }
     fig, ax = plt.subplots(
         4,
-        len(simulation_controllers[2:]),
+        len(simulation_controllers[3:]),
         figsize=[sz * plot_scale for sz in plt.rcParams["figure.figsize"]],
     )
-    for x in itertools.chain(*[ax[0, 2:].flat, ax[1, 2:].flat]):
+    for x in itertools.chain(*[ax[0, 3:].flat, ax[1, 3:].flat]):
         x.set_axis_off()
 
     for tp, d_type in load_experiment(
@@ -3100,7 +3101,7 @@ def plot_simulation_wheels_scatter(args):
             r"$\omega_{\text{right}}$ [$\frac{\mathrm{rad}}{\mathrm{s}}$]",
             fontsize=fontsize * fontsize_scale,
         )
-    leg = ax[0, -2].legend(
+    leg = ax[0, -1].legend(
         ax[0, 0].get_legend_handles_labels()[0],
         ax[0, 0].get_legend_handles_labels()[1],
         handlelength=0.5,
@@ -3312,7 +3313,7 @@ if __name__ == "__main__":
     simulation_parts: List[str] = ["_forward", "_backward", "_cw", "_ccw"]
     controllers: List[str] = ["agent_goal", "agent_goal_dir", "kinematics"]
     simulation_controllers: List[str] = [
-        # "consistac",
+        "consistac",
         "dipo",
         "ddiffpg",
         "tdipoa",
@@ -3393,6 +3394,7 @@ if __name__ == "__main__":
     rotation_part_names: List[str] = ["Clockwise", "Counter-Clockwise"]
     circle_names: List[str] = ["Inclined on Hill", "Level on Grass/Soil"]
     simulation_controller_names: List[str] = [
+        "Consistency-AC",
         "DIPO",
         "DDiffPG",
         "TDIPO (adaLN)*",
