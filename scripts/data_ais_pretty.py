@@ -713,7 +713,9 @@ def plot_hills_stats(args):
             }
             diff = {
                 pt.replace(tp, ""): {
-                    algo: np.mean(
+                    algo: process_data(cmd[algo][0], actual[algo], interpolation, pt)
+                    if args.split
+                    else np.mean(
                         process_data(cmd[algo][0], actual[algo], interpolation, pt),
                         axis=-1,
                         keepdims=True,
@@ -731,20 +733,21 @@ def plot_hills_stats(args):
                 for controller in controllers:
                     y = diffs[tp][direction][controller]
                     x = xtick + algo_offsets[controller]
-                    ax[ax_dn if "_down" in direction else ax_up][
-                        0, hill_types.index(tp)
-                    ].plot(
-                        [x, x],
-                        y,
-                        marker="",
-                        color=colors[controller][0],
-                        linestyle=":",
-                        linewidth=linewidth * linewidth_scale,
-                    )
+                    if not args.split:
+                        ax[ax_dn if "_down" in direction else ax_up][
+                            0, hill_types.index(tp)
+                        ].plot(
+                            [x, x],
+                            y,
+                            marker="",
+                            color=colors[controller][0],
+                            linestyle=":",
+                            linewidth=linewidth * linewidth_scale,
+                        )
                     ax[ax_dn if "_down" in direction else ax_up][
                         0, hill_types.index(tp)
                     ].scatter(
-                        x,
+                        [x] * len(y[0]),
                         y[0],
                         marker=stats_marker[0],
                         color=colors[controller][0],
@@ -754,7 +757,7 @@ def plot_hills_stats(args):
                     ax[ax_dn if "_down" in direction else ax_up][
                         0, hill_types.index(tp)
                     ].scatter(
-                        x,
+                        [x] * len(y[1]),
                         y[1],
                         marker=stats_marker[1],
                         color=colors[controller][0],
@@ -776,7 +779,10 @@ def plot_hills_stats(args):
         x.tick_params(axis="y", labelsize=fontsize * fontsize_scale)
         x.set_xticks(hill_part_positions[: len(hill_labels)])
         x.set_xticklabels(hill_labels)
-        x.set_ylim([0.0, 0.29])  # 0.4 with goal_dir
+        if args.split:
+            x.set_ylim([0.0, 0.33])
+        else:
+            x.set_ylim([0.0, 0.29])  # 0.4 with goal_dir
     for x in ax:
         x[0, 0].set_ylabel(
             r"$v_{x}$ Absolute Error [$\frac{\mathrm{m}}{\mathrm{s}}$]",
@@ -877,7 +883,9 @@ def plot_rotations_stats(args):
                 )
             diff = {
                 pt.replace(tp, ""): {
-                    algo: np.mean(
+                    algo: process_data(cmd[algo][0], actual[algo][0], interpolation, pt)
+                    if args.split
+                    else np.mean(
                         process_data(cmd[algo][0], actual[algo][0], interpolation, pt),
                         axis=-1,
                         keepdims=True,
@@ -895,16 +903,17 @@ def plot_rotations_stats(args):
                 for controller in controllers:
                     y = diffs[tp][direction][controller]
                     x = xtick + algo_offsets[controller]
-                    ax[0, rotation_types.index(tp)].plot(
-                        [x, x],
-                        y,
-                        marker="",
-                        color=colors[controller][0],
-                        linestyle=":",
-                        linewidth=linewidth * linewidth_scale,
-                    )
+                    if not args.split:
+                        ax[0, rotation_types.index(tp)].plot(
+                            [x, x],
+                            y,
+                            marker="",
+                            color=colors[controller][0],
+                            linestyle=":",
+                            linewidth=linewidth * linewidth_scale,
+                        )
                     ax[0, rotation_types.index(tp)].scatter(
-                        x,
+                        [x] * len(y[0]),
                         y[0],
                         marker=stats_marker[0],
                         color=colors[controller][0],
@@ -912,7 +921,7 @@ def plot_rotations_stats(args):
                         linewidths=stats_markerwidth[0],
                     )
                     ax[0, rotation_types.index(tp)].scatter(
-                        x,
+                        [x] * len(y[1]),
                         y[1],
                         marker=stats_marker[1],
                         color=colors[controller][0],
@@ -932,7 +941,10 @@ def plot_rotations_stats(args):
         x.tick_params(axis="y", labelsize=fontsize * fontsize_scale)
         x.set_xticks(rotation_part_positions[: len(rotation_labels)])
         x.set_xticklabels(rotation_labels)
-        x.set_ylim([0.0, 0.4])
+        if args.split:
+            x.set_ylim([0.0, 0.46])
+        else:
+            x.set_ylim([0.0, 0.4])
     ax[0, 0].set_ylabel(
         r"$\omega_{z}$ Absolute Error [$\frac{\mathrm{rad}}{\mathrm{s}}$]",
         fontsize=fontsize * fontsize_scale,
@@ -3253,6 +3265,7 @@ if __name__ == "__main__":
     parser.add_argument("--path", type=str, required=True)
     parser.add_argument("--reload", action="store_true", default=False)
     parser.add_argument("--show", action="store_true", default=False)
+    parser.add_argument("--split", action="store_true", default=False)
     parser.add_argument("--hills", action="store_true", default=False)
     parser.add_argument("--hills1", action="store_true", default=False)
     parser.add_argument("--rotations", action="store_true", default=False)
