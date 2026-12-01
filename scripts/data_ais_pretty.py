@@ -3396,7 +3396,7 @@ if __name__ == "__main__":
         "Clockwise",
         "Counter-Clockwise",
     ]
-    hill_names: List[str] = ["Short", "Sequence", "Long", "Sideways"]
+    hill_names: List[str] = ["Short", "Sequence", "Long", "Diagonal"]
     rotation_names: List[str] = [
         "Floor",
         "Concrete",
