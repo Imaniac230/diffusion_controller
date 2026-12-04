@@ -1849,6 +1849,7 @@ def plot_hills1(args, part: str, full: bool = True):
             cmd = {}
             x_reference = {}
             linear_ground, linear_down = {}, {}
+            linear_odom = {}
             for n, pairs in get_data(
                 d, topic_names["linear_cmd"], pt, icr_correction
             ).items():
@@ -1871,7 +1872,7 @@ def plot_hills1(args, part: str, full: bool = True):
             for n, pairs in get_data(
                 d, topic_names["linear_odom"], pt, icr_correction
             ).items():
-                xy = (
+                linear_odom[n] = (
                     pairs
                     if full
                     else extract_data(
@@ -1883,7 +1884,7 @@ def plot_hills1(args, part: str, full: bool = True):
                 )
                 plot(
                     ax=ax[0],
-                    xy=xy,
+                    xy=linear_odom[n],
                     color=colors[n][1],
                     label=controller_labels[controllers.index(n)] + " EKF",
                     linewidth=linewidth * linewidth_scale,
@@ -1919,9 +1920,19 @@ def plot_hills1(args, part: str, full: bool = True):
                     )[0]
                 )
             for n in reversed(controllers):
+                # o[1] sign for goaldir to approximately recover the motion reversal
+                linear_odom_slice = [
+                    (
+                        o[0][:: int(len(o[0]) / len(g[0]))][: len(g[0])],
+                        o[1][:: int(len(o[1]) / len(g[1]))][: len(g[1])],
+                    )
+                    for g, o in zip(linear_ground[n], linear_odom[n])
+                ]
                 xy = [
                     (g[0], np.sqrt((g[1] ** 2) + (d[1] ** 2)) * np.sign(g[1]))
-                    for g, d in zip(linear_ground[n], linear_down[n])
+                    for g, d, o in zip(
+                        linear_ground[n], linear_down[n], linear_odom_slice
+                    )
                 ]
                 plot(
                     ax=ax[0],
