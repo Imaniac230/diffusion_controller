@@ -43,6 +43,8 @@ def should_ignore(
         return True
     if file_name == "autonomy_c_2222.csv":
         return True
+    if ".mp4" in file_name:
+        return True
     return False
 
 
@@ -69,6 +71,7 @@ def parse_experiment(root_path: str, data_file: str):
                     ("dtdiffpg5xg" in file_name)
                     or ("dtdiffpgxg" in file_name)
                     or ("autonomy" in file_name)
+                    or ("video" in file_name)
                 ):
                     data[type_path][part_path][controllers[0]].append((topic_names, d))
                 elif "dtdiffpg6xgd" in file_name:
@@ -159,7 +162,7 @@ def get_data(data, topic_name: str, part_name: str, icr_correction: bool = True)
             if "small_grass_gradual_" in part_name:
                 if len(d_list) != 2:
                     expected = 2
-            elif "simulation_" in part_name:
+            elif ("simulation_" in part_name) or ("_video_" in part_name):
                 if len(d_list) != 1:
                     expected = 1
             elif len(d_list) != 3:
@@ -590,6 +593,9 @@ def extract_data(
             x -= x[0]
             x = x[y != 0]
             y = y[y != 0]
+            if len(y) == 0:
+                logger.warning("No non-zero reference values found.")
+                continue
             if int(os.getenv("DEBUG", "0")) == 2:
                 plt.plot(x, y, color="grey")
             y = y[x >= x[0] + tail_offsets[0]]
@@ -3269,6 +3275,229 @@ def plot_rotations_wheels_scatter1(args, type: str):
         plt.close()
 
 
+def plot_videos1(args, part: str, full: bool = True):
+    fontsize_scale: float = 1.3
+    linewidth_scale: float = 1.3
+    plot_scale: float = 2.0
+    xlim_edge_offset: np.ndarray = np.array([-1.0, 1.0])
+    ax_linear, ax_angular = 0, 1
+    fig, ax = plt.subplots(
+        3,
+        1,
+        sharex=True,
+        gridspec_kw={"hspace": 0.05},
+        figsize=figsize_video[part],
+    )
+    for x in ax[2:]:
+        x.set_axis_off()
+
+    for tp, d_type in load_experiment(args.path + "/video/", args.reload).items():
+        if tp not in video_types:
+            continue
+        for pt, d in d_type.items():
+            if pt != part:
+                continue
+            cmd_linear, cmd_angular = {}, {}
+            x_reference_linear, x_reference_angular = {}, {}
+            linear_ground, linear_down, angular_imu = {}, {}, {}
+            linear_odom, angular_odom = {}, {}
+            for n, pairs in get_data(
+                d, topic_names["linear_cmd"], pt, icr_correction
+            ).items():
+                x_reference_linear[n] = [x[0] for x, _ in pairs]
+                cmd_linear[n] = extract_data(pairs, is_reference=True)
+                xy = pairs if full else cmd_linear[n][0]
+                plot(
+                    ax=ax[ax_linear],
+                    xy=xy,
+                    color=colors[n][1],
+                    label="Goal",
+                    linewidth=linewidth * linewidth_scale,
+                    x_relative=x_relative if full else False,
+                    zorder=3,
+                )
+            for n, pairs in get_data(
+                d, topic_names["linear_odom"], pt, icr_correction
+            ).items():
+                linear_odom[n] = (
+                    pairs
+                    if full
+                    else extract_data(
+                        pairs,
+                        is_reference=False,
+                        x_reference=cmd_linear[n][1][0],
+                        x_range=cmd_linear[n][1][1],
+                    )[0]
+                )
+                plot(
+                    ax=ax[ax_linear],
+                    xy=linear_odom[n],
+                    color=colors[n][1],
+                    label="EKF",
+                    linewidth=linewidth * linewidth_scale,
+                    linestyle="--",
+                    x_relative=x_relative if full else False,
+                    x_reference=x_reference_linear[n] if full else None,
+                    zorder=1,
+                )
+            for n, pairs in get_data(
+                d, topic_names["linear_ground"], pt, icr_correction
+            ).items():
+                linear_ground[n] = (
+                    pairs
+                    if full
+                    else extract_data(
+                        pairs,
+                        is_reference=False,
+                        x_reference=cmd_linear[n][1][0],
+                        x_range=cmd_linear[n][1][1],
+                    )[0]
+                )
+            for n, pairs in get_data(
+                d, topic_names["linear_down"], pt, icr_correction
+            ).items():
+                linear_down[n] = (
+                    pairs
+                    if full
+                    else extract_data(
+                        pairs,
+                        is_reference=False,
+                        x_reference=cmd_linear[n][1][0],
+                        x_range=cmd_linear[n][1][1],
+                    )[0]
+                )
+            for n in reversed(controllers):
+                # o[1] sign for goaldir to approximately recover the motion reversal
+                linear_odom_slice = [
+                    (
+                        o[0][:: int(len(o[0]) / len(g[0]))][: len(g[0])],
+                        o[1][:: int(len(o[1]) / len(g[1]))][: len(g[1])],
+                    )
+                    for g, o in zip(linear_ground[n], linear_odom[n])
+                ]
+                xy = [
+                    (g[0], np.sqrt((g[1] ** 2) + (d[1] ** 2)) * np.sign(o[1]))
+                    for g, d, o in zip(
+                        linear_ground[n], linear_down[n], linear_odom_slice
+                    )
+                ]
+                plot(
+                    ax=ax[ax_linear],
+                    xy=xy,
+                    color=colors[n][0],
+                    label="GNSS",
+                    linewidth=linewidth * linewidth_scale,
+                    x_relative=x_relative if full else False,
+                    x_reference=x_reference_linear[n] if full else None,
+                    zorder=2,
+                )
+            for n, pairs in get_data(
+                d, topic_names["angular_cmd"], pt, icr_correction
+            ).items():
+                x_reference_angular[n] = [x[0] for x, _ in pairs]
+                cmd_angular[n] = extract_data(pairs, is_reference=True)
+                xy = pairs if full else cmd_angular[n][0]
+                plot(
+                    ax=ax[ax_angular],
+                    xy=xy,
+                    color=colors[n][1],
+                    label="Goal",
+                    linewidth=linewidth * linewidth_scale,
+                    x_relative=x_relative if full else False,
+                    zorder=3,
+                )
+            for n, pairs in get_data(
+                d, topic_names["angular_odom"], pt, icr_correction
+            ).items():
+                angular_odom[n] = (
+                    pairs
+                    if full
+                    else extract_data(
+                        pairs,
+                        is_reference=False,
+                        x_reference=cmd_angular[n][1][0],
+                        x_range=cmd_angular[n][1][1],
+                    )[0]
+                )
+                plot(
+                    ax=ax[ax_angular],
+                    xy=angular_odom[n],
+                    color=colors[n][1],
+                    label="EKF",
+                    linewidth=linewidth * linewidth_scale,
+                    linestyle="--",
+                    x_relative=x_relative if full else False,
+                    x_reference=x_reference_angular[n] if full else None,
+                    zorder=1,
+                )
+            for n, pairs in get_data(
+                d, topic_names["angular_imu"], pt, icr_correction
+            ).items():
+                angular_imu[n] = (
+                    pairs
+                    if full
+                    else extract_data(
+                        pairs,
+                        is_reference=False,
+                        x_reference=cmd_angular[n][1][0],
+                        x_range=cmd_angular[n][1][1],
+                    )[0]
+                )
+                plot(
+                    ax=ax[ax_angular],
+                    xy=angular_imu[n],
+                    color=colors[n][0],
+                    label="IMU",
+                    linewidth=linewidth * linewidth_scale,
+                    x_relative=x_relative if full else False,
+                    x_reference=x_reference_angular[n] if full else None,
+                    zorder=2,
+                )
+
+    for x in ax[:2].flat:
+        x.grid(True, which="both", axis="both")
+        x.minorticks_on()
+        x.tick_params(axis="x", labelsize=fontsize * fontsize_scale)
+        x.tick_params(axis="y", labelsize=fontsize * fontsize_scale)
+        leg = x.legend(
+            # handlelength=0.5,
+            borderpad=0.05,
+            labelspacing=0.2,
+            fontsize=fontsize * fontsize_scale * 0.75,
+            columnspacing=0.2,
+            handletextpad=0.2,
+            loc=f"{'upper' if abs(x.get_ylim()[1]) > abs(x.get_ylim()[0]) else 'lower'} left",
+            # ncol=2,
+            # bbox_to_anchor=(0.5, 0.0),
+            # bbox_transform=fig.transFigure,
+        )
+        for leg_line in leg.get_lines():
+            leg_line.set_linewidth(linewidth * linewidth_scale * 1.25)
+    ax[ax_linear].set_ylabel(
+        r"$v_{x}$ [$\frac{\mathrm{m}}{\mathrm{s}}$]",
+        fontsize=fontsize * fontsize_scale,
+    )
+    ax[ax_angular].set_ylabel(
+        r"$\omega_{z}$ [$\frac{\mathrm{rad}}{\mathrm{s}}$]",
+        fontsize=fontsize * fontsize_scale,
+    )
+    ax[1].tick_params(labelbottom=True)
+    ax[1].set_xlabel("Time [s]", fontsize=fontsize * fontsize_scale)
+    ax[0].set_xlim(xlim_video[part] + xlim_edge_offset)
+
+    figure_file = Path(args.path, "images", f"videos1_{part}.{file_format}")
+    fig.tight_layout()
+    fig.savefig(
+        fname=figure_file.as_posix(),
+        format=file_format,
+        bbox_inches="tight",
+        pad_inches=0.0,
+    )
+    logger.info(f"saved to: {figure_file}")
+    if not args.show:
+        plt.close()
+
+
 if __name__ == "__main__":
     import argparse
 
@@ -3304,8 +3533,9 @@ if __name__ == "__main__":
     parser.add_argument("--autonomy-gps", action="store_true", default=False)
     parser.add_argument("--autonomy-gps1", action="store_true", default=False)
     parser.add_argument("--autonomy-gps1-3d", action="store_true", default=False)
-    parser.add_argument("--all", action="store_true", default=False)
     parser.add_argument("--simulation", action="store_true", default=False)
+    parser.add_argument("--videos", action="store_true", default=False)
+    parser.add_argument("--all", action="store_true", default=False)
     args = parser.parse_args()
 
     hill_types: List[str] = [
@@ -3325,6 +3555,13 @@ if __name__ == "__main__":
     circle_types: List[str] = ["circle_inclined", "circle_small_grass"]
     autonomy_types: List[str] = ["autonomy"]
     simulation_types: List[str] = ["simulation"]
+    video_types: List[str] = [
+        "difficult_hill_video",
+        "hill_sideways_video",
+        "gravel_video",
+        "small_grass_video",
+        "circle_inclined_video",
+    ]
     hill_parts: List[str] = [
         "_forward",
         "_backward",
@@ -3335,6 +3572,14 @@ if __name__ == "__main__":
     circle_parts: List[str] = ["_cw", "_backward_cw", "_ccw", "_backward_ccw"]
     autonomy_parts: List[str] = ["_a", "_b", "_c"]
     simulation_parts: List[str] = ["_forward", "_backward", "_cw", "_ccw"]
+    video_parts: List[str] = [
+        "_forward",
+        "_backward",
+        "_forward_down",
+        "_cw",
+        "_ccw",
+        "_backward_cw",
+    ]
     controllers: List[str] = ["agent_goal", "agent_goal_dir", "kinematics"]
     simulation_controllers: List[str] = [
         "consistac",
@@ -3426,6 +3671,26 @@ if __name__ == "__main__":
         "DTDiffPG (adaLN)*",
         "DTDiffPG (X-ATTN)*",
     ]
+
+    # (12.8, 9.6)
+    figsize_video = {
+        video_types[0] + video_parts[0]: (10.8, 6.0),
+        video_types[1] + video_parts[1]: (10.8, 6.0),
+        video_types[1] + video_parts[2]: (10.8, 6.0),
+        video_types[2] + video_parts[3]: (19.2, 6.0),
+        video_types[3] + video_parts[4]: (19.2, 6.0),
+        video_types[4] + video_parts[3]: (19.2, 6.0),
+        video_types[4] + video_parts[5]: (19.2, 6.0),
+    }
+    xlim_video = {
+        video_types[0] + video_parts[0]: [1.57, 10.57],  # video -> 4-13s
+        video_types[1] + video_parts[1]: [4.15, 22.15],  # video -> 2-20s
+        video_types[1] + video_parts[2]: [5.43, 22.43],  # video -> 3-20s
+        video_types[2] + video_parts[3]: [35.35, 75.35],  # video -> 13-53s
+        video_types[3] + video_parts[4]: [18.54, 55.54],  # video -> 5-42s
+        video_types[4] + video_parts[3]: [11.42, 39.42],  # video -> 10-38s
+        video_types[4] + video_parts[5]: [7.12, 29.12],  # video -> 15-37s
+    }
 
     # (2.0, 0.7)
     hill_offsets = {
@@ -3613,7 +3878,7 @@ if __name__ == "__main__":
     args_stats.reload = False
     if args.all:
         plot_hills(args)
-        plot_hills1(args, hill_types[1] + hill_parts[0], full=True)
+        plot_hills1(args_stats, hill_types[1] + hill_parts[0], full=True)
         plot_hills_stats(args_stats)
         plot_hills_wheels(args_stats)
         plot_hills_wheels_scatter(args_stats)
@@ -3632,10 +3897,17 @@ if __name__ == "__main__":
         plot_circles_wheels_scatter(args_stats)
         plot_circles_gps(args_stats)
         plot_circles_gps1(args_stats, circle_types[0] + circle_parts[0], 0)
-        plot_autonomy_gps(args_stats)
+        plot_autonomy_gps(args)
         plot_autonomy_gps1(args_stats, is_3d=False)
         plot_autonomy_gps1(args_stats, is_3d=True)
         plot_simulation_wheels_scatter(args_stats)
+        plot_videos1(args, video_types[0] + video_parts[0], full=True)
+        plot_videos1(args_stats, video_types[1] + video_parts[1], full=True)
+        plot_videos1(args_stats, video_types[1] + video_parts[2], full=True)
+        plot_videos1(args_stats, video_types[2] + video_parts[3], full=True)
+        plot_videos1(args_stats, video_types[3] + video_parts[4], full=True)
+        plot_videos1(args_stats, video_types[4] + video_parts[3], full=True)
+        plot_videos1(args_stats, video_types[4] + video_parts[5], full=True)
     else:
         if args.hills:
             plot_hills(args)
@@ -3687,6 +3959,14 @@ if __name__ == "__main__":
             plot_autonomy_gps1(args_stats, is_3d=True)
         if args.simulation:
             plot_simulation_wheels_scatter(args)
+        if args.videos:
+            plot_videos1(args, video_types[0] + video_parts[0], full=True)
+            plot_videos1(args_stats, video_types[1] + video_parts[1], full=True)
+            plot_videos1(args_stats, video_types[1] + video_parts[2], full=True)
+            plot_videos1(args_stats, video_types[2] + video_parts[3], full=True)
+            plot_videos1(args_stats, video_types[3] + video_parts[4], full=True)
+            plot_videos1(args_stats, video_types[4] + video_parts[3], full=True)
+            plot_videos1(args_stats, video_types[4] + video_parts[5], full=True)
 
     if args.show:
         plt.show()
