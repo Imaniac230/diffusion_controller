@@ -115,6 +115,8 @@ def should_ignore(algo_path: str, algo_iter: str) -> bool:
         return True
     if "goalsamplingfix" in algo_iter:
         return True
+    if "chunkedmlp" in algo_iter:
+        return True
     return False
 
 
@@ -1350,6 +1352,7 @@ if __name__ == "__main__":
     c = plt.rcParams["axes.prop_cycle"].by_key()["color"]  # theme default
     c1 = sns.color_palette("deep")
     c2 = sns.color_palette("pastel")
+    c3 = sns.color_palette("dark")
     colors = [
         (c1[0], c2[0]),
         (c1[1], c2[1]),
