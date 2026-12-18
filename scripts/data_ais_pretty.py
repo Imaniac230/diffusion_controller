@@ -179,7 +179,7 @@ def get_data(data, topic_name: str, part_name: str, icr_correction: bool = True)
             idx_data = topic_names.index(topic_name)
             idx_time = ~np.isnan(d[:, idx_data])
             x, y = d[idx_time, 0], d[idx_time, idx_data]
-            if ("/gnss_velocity/" in topic_name) and ("backward" in part_name):
+            if ("/gnss_velocity/ground" in topic_name) and ("backward" in part_name):
                 y *= -1
             # NOTE: Our kinematics implementation does not apply ICR correction at the inverse kinematics
             # desired wheel speed calculation, but instead applies ICR compensation at odometry calculation.
@@ -191,7 +191,8 @@ def get_data(data, topic_name: str, part_name: str, icr_correction: bool = True)
                 icr_correction
                 and (t == "kinematics")
                 and (
-                    ("/imu/" in topic_name)
+                    ("/imu/angular_velocity/z" in topic_name)
+                    or ("/odometry/local/twist/twist/angular/z" in topic_name)
                     or (
                         ("_wheel_joint/velocity" in topic_name)
                         and ("cw" in part_name)
@@ -2720,8 +2721,6 @@ def plot_hills_wheels_scatter(args):
                         x_range=cmd[n][1][1],
                     )
             for controller in controllers:
-                if controller == "agent_goal_dir":
-                    continue
                 if len(velocity[controller + "fr"]) != 0:
                     ax[ax_dn if "_down" in pt else ax_up][
                         2 if "_backward" in pt else 0, hill_types.index(tp)
@@ -3275,6 +3274,132 @@ def plot_rotations_wheels_scatter1(args, type: str):
         plt.close()
 
 
+def plot_rotations1(args, part: str, full: bool = True):
+    fontsize_scale: float = 1.3
+    linewidth_scale: float = 1.3
+    plot_scale: float = 2.0
+    fig, ax = plt.subplots(
+        3, 1, figsize=[sz * plot_scale for sz in plt.rcParams["figure.figsize"]]
+    )
+    for x in ax[1:]:
+        x.set_axis_off()
+
+    for tp, d_type in load_experiment(args.path + "/rotation/", args.reload).items():
+        if tp not in rotation_types:
+            continue
+        for pt, d in d_type.items():
+            if pt != part:
+                continue
+            cmd = {}
+            x_reference = {}
+            angular_imu = {}
+            angular_odom = {}
+            for n, pairs in get_data(
+                d, topic_names["angular_cmd"], pt, icr_correction
+            ).items():
+                x_reference[n] = [x[0] for x, _ in pairs]
+                cmd[n] = extract_data(
+                    pairs,
+                    is_reference=True,
+                    tail_offsets=rotation_offsets[tp][pt.replace(tp, "")],
+                )
+                xy = pairs if full else cmd[n][0]
+                plot(
+                    ax=ax[0],
+                    xy=xy,
+                    color=colors[n][1],
+                    label=controller_labels[controllers.index(n)] + " Goal",
+                    linewidth=linewidth * linewidth_scale,
+                    x_relative=x_relative if full else False,
+                    zorder=3,
+                )
+            for n, pairs in get_data(
+                d, topic_names["angular_odom"], pt, icr_correction
+            ).items():
+                angular_odom[n] = (
+                    pairs
+                    if full
+                    else extract_data(
+                        pairs,
+                        is_reference=False,
+                        x_reference=cmd[n][1][0],
+                        x_range=cmd[n][1][1],
+                    )[0]
+                )
+                plot(
+                    ax=ax[0],
+                    xy=angular_odom[n],
+                    color=colors[n][1],
+                    label=controller_labels[controllers.index(n)] + " EKF",
+                    linewidth=linewidth * linewidth_scale,
+                    linestyle="--",
+                    x_relative=x_relative if full else False,
+                    x_reference=x_reference[n] if full else None,
+                    zorder=1,
+                )
+            for n, pairs in get_data(
+                d, topic_names["angular_imu"], pt, icr_correction
+            ).items():
+                angular_imu[n] = (
+                    pairs
+                    if full
+                    else extract_data(
+                        pairs,
+                        is_reference=False,
+                        x_reference=cmd[n][1][0],
+                        x_range=cmd[n][1][1],
+                    )[0]
+                )
+                plot(
+                    ax=ax[0],
+                    xy=angular_imu[n],
+                    color=colors[n][0],
+                    label=controller_labels[controllers.index(n)] + " GNSS",
+                    linewidth=linewidth * linewidth_scale,
+                    x_relative=x_relative if full else False,
+                    x_reference=x_reference[n] if full else None,
+                    zorder=2,
+                )
+
+    for x in ax.flat:
+        x.grid(True, which="both", axis="both")
+        x.minorticks_on()
+        x.tick_params(axis="x", labelsize=fontsize * fontsize_scale)
+        x.tick_params(axis="y", labelsize=fontsize * fontsize_scale)
+    ax[0].set_ylabel(
+        r"$\omega_{z}$ [$\frac{\mathrm{rad}}{\mathrm{s}}$]",
+        fontsize=fontsize * fontsize_scale,
+    )
+    ax[0].set_xlabel("Time [s]", fontsize=fontsize * fontsize_scale)
+    leg = ax[0].legend(
+        # handlelength=0.5,
+        borderpad=0.05,
+        labelspacing=0.2,
+        fontsize=fontsize * fontsize_scale * 0.75,
+        columnspacing=0.2,
+        handletextpad=0.2,
+        # loc="upper right",
+        ncol=3,
+        # bbox_to_anchor=(0.5, 0.0),
+        # bbox_transform=fig.transFigure,
+    )
+    for leg_line in leg.get_lines():
+        leg_line.set_linewidth(linewidth * linewidth_scale * 1.25)
+    ax[0].set_xlim([1.0, 67.0])
+
+    figure_file = Path(args.path, "images", f"rotations1_{part}.{file_format}")
+    fig.tight_layout()
+    fig.savefig(
+        fname=figure_file.as_posix(),
+        format=file_format,
+        bbox_inches="tight",
+        pad_inches=0.0,
+    )
+    logger.info(f"saved to: {figure_file}")
+    if not args.show:
+        plt.close()
+
+
 def plot_videos1(args, part: str, full: bool = True):
     fontsize_scale: float = 1.3
     linewidth_scale: float = 1.3
@@ -3509,6 +3634,7 @@ if __name__ == "__main__":
     parser.add_argument("--hills", action="store_true", default=False)
     parser.add_argument("--hills1", action="store_true", default=False)
     parser.add_argument("--rotations", action="store_true", default=False)
+    parser.add_argument("--rotations1", action="store_true", default=False)
     parser.add_argument("--circles", action="store_true", default=False)
     parser.add_argument("--hills-stats", action="store_true", default=False)
     parser.add_argument("--rotations-stats", action="store_true", default=False)
@@ -3884,6 +4010,7 @@ if __name__ == "__main__":
         plot_hills_wheels_scatter(args_stats)
         plot_hills_gps(args_stats)
         plot_rotations(args)
+        plot_rotations1(args_stats, rotation_types[4] + rotation_parts[0], full=True)
         plot_rotations_stats(args_stats)
         plot_rotations_wheels(args_stats)
         plot_rotations_wheels1(args, rotation_types[3] + rotation_parts[0], full=True)
@@ -3923,6 +4050,10 @@ if __name__ == "__main__":
             plot_hills_gps(args_stats)
         if args.rotations:
             plot_rotations(args)
+        if args.rotations1:
+            plot_rotations1(
+                args_stats, rotation_types[4] + rotation_parts[0], full=True
+            )
         if args.rotations_stats:
             plot_rotations_stats(args_stats)
         if args.rotations_wheels:
