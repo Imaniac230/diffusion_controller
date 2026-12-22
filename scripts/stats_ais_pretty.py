@@ -117,6 +117,8 @@ def should_ignore(algo_path: str, algo_iter: str) -> bool:
         return True
     if "chunkedmlp" in algo_iter:
         return True
+    if "plots" in algo_iter:
+        return True
     return False
 
 
