@@ -1,4 +1,4 @@
-name: diffusion_controller
+name: ditloco
 channels:
   - conda-forge
   - pytorch
